@@ -83,9 +83,9 @@ async function request(path, options={}) {
 function json(method, path, payload) { return request(path, {method, headers:{"Content-Type":"application/json"}, body:JSON.stringify(payload)}); }
 async function task(fn) {
   if (busy) return;
-  busy = true; document.querySelectorAll("button").forEach(b => b.disabled = true);
+  busy = true; document.querySelectorAll("[data-page=providers] button, [data-page=exclusions] button").forEach(b => b.disabled = true);
   try { await fn(); } catch(e) { toast(`${T.failed}: ${e.message}`, true); }
-  finally { busy=false; document.querySelectorAll("button").forEach(b => b.disabled=false); }
+  finally { busy=false; document.querySelectorAll("[data-page=providers] button, [data-page=exclusions] button").forEach(b => b.disabled=false); $("page-prev").disabled = currentPage <= 1; $("page-next").disabled = currentPage >= pageCount; }
 }
 const systemTheme = matchMedia("(prefers-color-scheme: dark)");
 function applyTheme(theme) {

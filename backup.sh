@@ -5,7 +5,7 @@ umask 077
 [ -f .env ] || { echo '缺少 .env 文件'; exit 1; }
 mkdir -p backups
 stamp="$(date -u +%Y%m%dT%H%M%SZ)"
-archive="backups/loon-cleaner-$stamp.tar.gz"
+archive="backups/keepraw-rules-$stamp.tar.gz"
 echo '正在短暂停止 Registry 和 Sub-Store，以保证备份时磁盘上的数据一致……'
 docker compose stop registry sub-store
 restore() { docker compose start sub-store registry >/dev/null 2>&1 || true; }

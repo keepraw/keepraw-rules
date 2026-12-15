@@ -1,4 +1,4 @@
-name: loon-vps-cleaner
+name: keepraw-rules
 
 services:
   sub-store:

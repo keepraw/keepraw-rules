@@ -5,7 +5,8 @@ umask 077
 
 INSTALL_DIR="$(pwd)"
 ENV_FILE="$INSTALL_DIR/.env"
-SITE_FILE="/etc/caddy/sites/loon-vps-cleaner.caddy"
+SITE_FILE="/etc/caddy/sites/keepraw-rules.caddy"
+OLD_SITE="/etc/caddy/sites/loon-vps-cleaner.caddy"
 
 say() { printf '\n==> %s\n' "$*"; }
 die() { printf '错误：%s\n' "$*" >&2; exit 1; }
@@ -20,11 +21,12 @@ systemctl is-active --quiet caddy.service || die 'caddy.service 未运行。请�
 read_site_env() {
   local key value
   domain=''
+  base_url=''
   admin_name=''
   admin_hash=''
   while IFS='=' read -r key value || [[ -n "$key" ]]; do
     case "$key" in
-      DOMAIN|ADMIN_USER|ADMIN_HASH)
+      DOMAIN|PUBLIC_BASE_URL|ADMIN_USER|ADMIN_HASH)
         value="${value#"${value%%[![:space:]]*}"}"
         value="${value%"${value##*[![:space:]]}"}"
         case "$value" in
@@ -32,6 +34,7 @@ read_site_env() {
         esac
         case "$key" in
           DOMAIN) domain="$value" ;;
+          PUBLIC_BASE_URL) base_url="$value" ;;
           ADMIN_USER) admin_name="$value" ;;
           ADMIN_HASH) admin_hash="$value" ;;
         esac
@@ -44,6 +47,10 @@ read_site_env() {
 
 if [ -e "$ENV_FILE" ]; then
   read_site_env
+  [[ "$domain" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*\.[A-Za-z]{2,}$ && "${base_url%/}" == "https://$domain" ]] ||
+    die '请在 .env 中核对 DOMAIN 和 PUBLIC_BASE_URL，两者必须使用同一域名。'
+elif [ -e "$OLD_SITE" ]; then
+  die '检测到旧站点，请按 DEPLOY.md 的升级步骤先迁移原有 .env 和数据。'
 fi
 
 [ -r /etc/os-release ] || die '无法识别 Linux 发行版：缺少 /etc/os-release。'
@@ -69,15 +76,15 @@ install_docker_engine() {
   apt-get update
   apt-get install -y ca-certificates curl python3
   install -m 0755 -d /etc/apt/keyrings
-  if [ ! -s /etc/apt/keyrings/docker-loon-vps-cleaner.asc ]; then
+  if [ ! -s /etc/apt/keyrings/docker-keepraw-rules.asc ]; then
     curl -fsSL https://download.docker.com/linux/"$DISTRO_ID"/gpg \
-      -o /etc/apt/keyrings/docker-loon-vps-cleaner.asc.tmp
-    install -m 0644 /etc/apt/keyrings/docker-loon-vps-cleaner.asc.tmp \
-      /etc/apt/keyrings/docker-loon-vps-cleaner.asc
-    rm -f /etc/apt/keyrings/docker-loon-vps-cleaner.asc.tmp
+      -o /etc/apt/keyrings/docker-keepraw-rules.asc.tmp
+    install -m 0644 /etc/apt/keyrings/docker-keepraw-rules.asc.tmp \
+      /etc/apt/keyrings/docker-keepraw-rules.asc
+    rm -f /etc/apt/keyrings/docker-keepraw-rules.asc.tmp
   fi
   arch="$(dpkg --print-architecture)"
-  source_file="/etc/apt/sources.list.d/docker-loon-vps-cleaner.sources"
+  source_file="/etc/apt/sources.list.d/docker-keepraw-rules.sources"
   if [ ! -f "$source_file" ]; then
     cat > "$source_file" <<DOCKER_SOURCES
 Types: deb
@@ -85,7 +92,7 @@ URIs: https://download.docker.com/linux/$DISTRO_ID
 Suites: $DISTRO_CODENAME
 Components: stable
 Architectures: $arch
-Signed-By: /etc/apt/keyrings/docker-loon-vps-cleaner.asc
+Signed-By: /etc/apt/keyrings/docker-keepraw-rules.asc
 DOCKER_SOURCES
   fi
   apt-get update
@@ -139,7 +146,7 @@ if ! command -v python3 >/dev/null 2>&1; then
 fi
 
 if [ ! -e "$ENV_FILE" ]; then
-  read -r -p '域名（例如 cleaner.example.com）：' domain
+  read -r -p 'Keepraw Rules 使用哪个域名（例如 rules.example.com）：' domain
   [[ "$domain" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*\.[A-Za-z]{2,}$ ]] || die '域名无效。'
   read -r -p '管理员用户名 [admin]：' admin_name
   admin_name="${admin_name:-admin}"
@@ -196,11 +203,13 @@ wait_for_registry() {
 }
 
 render_caddy_site() {
+  local auth=basic_auth
+  if [[ "$(caddy version)" =~ ^v?2\.[0-7]\. ]]; then auth=basicauth; fi
   cat <<CADDY
 $domain {
   encode zstd gzip
 
-  @feed path /loon/*
+  @feed path /loon/* /s/*
   handle @feed {
     header Cache-Control "private, no-store"
     reverse_proxy 127.0.0.1:8110
@@ -208,7 +217,7 @@ $domain {
 
   @admin path /manager /manager/* /api/* /static/*
   handle @admin {
-    basic_auth {
+    $auth {
       $admin_name $admin_hash
     }
     header X-Content-Type-Options "nosniff"
@@ -224,26 +233,51 @@ $domain {
 CADDY
 }
 
+if [ -e "$OLD_SITE" ] || [ -L "$OLD_SITE" ]; then
+  # Only replace a single, unmodified site from the previous installer.
+  [[ ! -e "$SITE_FILE" && ! -L "$SITE_FILE" && -f "$OLD_SITE" && ! -L "$OLD_SITE" ]] &&
+    cmp -s "$OLD_SITE" <(render_caddy_site | sed 's|/loon/\* /s/\*|/loon/*|;s|^    basicauth {|    basic_auth {|') ||
+    die '旧站点与原安装脚本生成的内容不符，请按 DEPLOY.md 核对站点配置及 .env。'
+fi
+
 docker compose up -d --build
 wait_for_registry || die 'Registry 未就绪：http://127.0.0.1:8110/api/status。'
 
-site_stage="$(mktemp -d "${SITE_FILE%/*}/.loon-vps-cleaner.XXXXXX")"
-trap 'rm -rf -- "$site_stage"' EXIT
-if [ -e "$SITE_FILE" ] || [ -L "$SITE_FILE" ]; then
-  cp -a -- "$SITE_FILE" "$site_stage/previous"
-fi
+site_stage="$(mktemp -d "${SITE_FILE%/*}/.keepraw-rules.XXXXXX")"
+restore_site() {
+  if [ -e "$site_stage/legacy" ]; then
+    mv -Tf -- "$site_stage/legacy" "$OLD_SITE"
+  fi
+  if [ -e "$site_stage/previous" ] || [ -L "$site_stage/previous" ]; then
+    mv -Tf -- "$site_stage/previous" "$SITE_FILE"
+  elif [ ! -e "$site_stage/current" ]; then
+    rm -f -- "$SITE_FILE"
+  fi
+}
+site_pending=0
+finish_site() {
+  trap - EXIT HUP INT TERM
+  if [ "$site_pending" -eq 1 ]; then
+    restore_site
+  fi
+  rm -rf -- "$site_stage"
+}
+trap finish_site EXIT
+trap 'exit 1' HUP INT TERM
 render_caddy_site > "$site_stage/current"
 chgrp caddy "$site_stage/current"
 chmod 640 "$site_stage/current"
-mv -Tf -- "$site_stage/current" "$SITE_FILE"
-
-if ! caddy validate --config /etc/caddy/Caddyfile >/dev/null 2>&1; then
-  if [ -e "$site_stage/previous" ] || [ -L "$site_stage/previous" ]; then
-    mv -Tf -- "$site_stage/previous" "$SITE_FILE"
-  else
-    rm -f -- "$SITE_FILE"
-  fi
-  die 'Caddy 配置验证失败。已恢复原来的站点配置。'
+if [ -e "$SITE_FILE" ] || [ -L "$SITE_FILE" ]; then
+  cp -a -- "$SITE_FILE" "$site_stage/previous"
 fi
-systemctl reload caddy
-say "Loon VPS Cleaner 已就绪：https://$domain/manager/"
+site_pending=1
+if [ -e "$OLD_SITE" ]; then
+  mv -T -- "$OLD_SITE" "$site_stage/legacy"
+fi
+if ! mv -Tf -- "$site_stage/current" "$SITE_FILE" ||
+   ! caddy validate --config /etc/caddy/Caddyfile >/dev/null 2>&1 ||
+   ! systemctl reload caddy; then
+  die 'Caddy 站点安装、验证或重载失败，正在恢复原站点文件。'
+fi
+site_pending=0
+say "Keepraw Rules 已就绪：https://$domain/manager/"

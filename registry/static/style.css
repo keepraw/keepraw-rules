@@ -60,3 +60,77 @@ p { margin: 0; }
   #tagline { grid-column: 1 / -1; }
   .form-row .kr-field { flex-basis: 100%; }
 }
+
+.workspace, .masthead {
+  max-width: 86rem;
+  margin-inline: auto;
+}
+.workspace {
+  padding: var(--kr-space-5);
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: var(--kr-space-5);
+}
+.workspace main { margin: 0; min-width: 0; padding: 0; max-width: none; align-content: start; }
+.masthead .brand { flex-direction: row; align-items: center; gap: var(--kr-space-4); }
+.masthead h1 { border-inline-start: 1px solid var(--kr-color-border); padding-inline-start: 16px; font: 600 var(--kr-type-section-heading) var(--kr-font-ui); }
+#edit-form, #edit-fields, .client { display: grid; gap: var(--kr-space-4); }
+.client { padding-block: var(--kr-space-4); gap: var(--kr-space-2); }
+.client + .client { border-block-start: 1px solid var(--kr-color-divider); }
+.rule-tools { display: grid; grid-template-columns: minmax(10rem,1fr) 12rem auto; gap: var(--kr-space-2); }
+.panel, #domain-wrap, #preview-body, .rule-tools, .kr-actions { min-inline-size: 0; }
+.kr-table td:not(:nth-child(3)), .kr-table th { white-space: nowrap; }
+.kr-table td:nth-child(3) { min-inline-size: 11rem; overflow-wrap: anywhere; }
+.kr-table td:last-child { width: 1%; }
+.kr-table tr:has([aria-pressed=false]) td { color: var(--kr-color-text-secondary); }
+.kr-table button[aria-pressed=true] { color: var(--kr-color-on-success-bg); background: var(--kr-color-success-bg); }
+.kr-table button[aria-pressed=false] { background: var(--kr-color-surface-secondary); }
+#preview-body { max-height: 24rem; }
+#library-group { width: auto; }
+#review-warnings:empty { display: none; }
+#review-warnings summary { cursor: pointer; }
+#review-warnings details { margin-top: var(--kr-space-2); max-height: 12rem; overflow: auto; }
+#edit-fields, #review-warnings, #match-result, .client { overflow-wrap: anywhere; }
+#draft-bar { min-height: 40px; }
+#toast { z-index: 5; }
+@media (min-width: 64rem) {
+  .workspace { grid-template-columns: 13rem minmax(0,1fr); gap: var(--kr-space-8); padding-top: 32px; }
+  .workspace .kr-nav[data-layout="rail"] { width: auto; position: sticky; top: 24px; }
+  .kr-nav a:nth-child(5) { margin-top: var(--kr-space-5); }
+}
+@media (max-width: 40rem) {
+  .workspace { padding: var(--kr-space-3); gap: var(--kr-space-3); }
+  .masthead .brand { gap: var(--kr-space-2); }
+  .masthead h1 { font: 600 var(--kr-type-card-title) var(--kr-font-ui); padding-inline-start: 0; border: 0; }
+  .masthead #theme-toggle { padding: 6px 8px; }
+  .rule-tools { grid-template-columns: 1fr auto; }
+  #domain-search { grid-column: 1 / -1; }
+  .workspace .kr-nav a { padding: 6px 8px; }
+  .kr-pagination { padding: var(--kr-space-2) 0; }
+  #draft-bar .kr-actions { gap: var(--kr-space-2); }
+}
+
+/* Keep the domain, both actions and edit controls together on phones. */
+@media (max-width: 46rem) {
+  #domain-wrap .kr-table, #domain-wrap tbody { display: block; }
+  #domain-wrap thead { display: block; background: var(--kr-color-surface); }
+  #domain-wrap th { display: none; }
+  #domain-wrap th:first-child { display: block; padding: 8px 12px; }
+  #domain-wrap th:first-child::after { content: "选择本页"; margin-left: 8px; }
+  #domain-rows tr {
+    display: grid;
+    grid-template-columns: auto auto minmax(0, 1fr) auto;
+    gap: 8px;
+    align-items: center;
+    border-top: 1px solid var(--kr-color-divider);
+    padding: 12px;
+  }
+  #domain-rows td { padding: 0; min-inline-size: 0; border: 0; white-space: normal; overflow-wrap: anywhere; }
+  #domain-rows td:nth-child(3) { grid-column: 3 / -1; }
+  #domain-rows td:nth-child(4) { grid-column: 1 / 4; }
+  #domain-rows td:nth-child(4)::before { content: "Loon  "; color: var(--kr-color-text-secondary); }
+  #domain-rows td:nth-child(5) { grid-column: 1 / 4; }
+  #domain-rows td:nth-child(5)::before { content: "电脑  "; color: var(--kr-color-text-secondary); }
+  #domain-rows td:nth-child(6) { grid-column: 4; grid-row: 2; justify-self: end; }
+  #domain-rows td:last-child { grid-column: 4; grid-row: 3; width: auto; white-space: nowrap; }
+}

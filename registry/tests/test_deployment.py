@@ -1,3 +1,4 @@
+import subprocess
 from pathlib import Path
 
 import yaml
@@ -12,7 +13,7 @@ def read_yaml(relative: str):
 def test_compose_uses_one_loopback_only_deployment():
     compose = (ROOT / "compose.yaml").read_text(encoding="utf-8")
     config = read_yaml("compose.yaml")
-    assert compose.splitlines()[0] == "name: loon-vps-cleaner"
+    assert compose.splitlines()[0] == "name: keepraw-rules"
     assert not any(
         variable in compose
         for variable in (
@@ -20,7 +21,7 @@ def test_compose_uses_one_loopback_only_deployment():
             "PROXY_DOCKER_NETWORK", "REGISTRY_HOST_PORT", "SUBSTORE_IMAGE",
         )
     )
-    assert config["name"] == "loon-vps-cleaner"
+    assert config["name"] == "keepraw-rules"
     assert set(config["services"]) == {"sub-store", "registry"}
     registry = config["services"]["registry"]
     substore = config["services"]["sub-store"]
@@ -93,9 +94,68 @@ def test_setup_checks_registry_and_validates_host_config_before_reloading():
     validate = setup.index("caddy validate --config /etc/caddy/Caddyfile")
     reload = setup.index("systemctl reload caddy")
     assert start < validate < reload
-    assert "/etc/caddy/sites/loon-vps-cleaner.caddy" in setup
+    assert "/etc/caddy/sites/keepraw-rules.caddy" in setup
     assert "reverse_proxy 127.0.0.1:8110" in setup
     assert "basic_auth" in setup
+
+
+def test_first_install_and_site_migration_in_temporary_directory(tmp_path):
+    sites = tmp_path / "sites"
+    sites.mkdir()
+    script = tmp_path / "setup.sh"
+    setup = (ROOT / "setup.sh").read_text().replace("/etc/caddy/", f"{tmp_path}/")
+    # Exercise real environment generation and file moves without touching
+    # the host's users, services, network or Caddy configuration.
+    script.write_text("""
+id() { echo 0; }
+docker() { return 0; }
+chown() { return 0; }
+chgrp() { return 0; }
+curl() { return 0; }
+systemctl() { [[ $1 != reload || $mode != fail ]]; }
+caddy() {
+  case $1 in
+    version) echo v2.10.0 ;;
+    hash-password) IFS= read -r password && echo 'test-hash' ;;
+    validate)
+      if [[ $mode == interrupt ]]; then kill -TERM "$$"; fi
+      [[ $mode != invalid ]] ;;
+  esac
+}
+mode=$1
+""" + setup)
+
+    def install(mode, answers=""):
+        return subprocess.run(["bash", str(script), mode], input=answers, text=True,
+                              capture_output=True, timeout=10).returncode
+
+    site = sites / "keepraw-rules.caddy"
+    old = sites / "loon-vps-cleaner.caddy"
+    env = tmp_path / ".env"
+    assert install("ok", "https://wrong.example\n") != 0
+    assert not env.exists()
+    assert install("ok", "rules.example.org\n\nexample-password\nexample-password\n") == 0
+    original = env.read_text()
+    assert "PUBLIC_BASE_URL=https://rules.example.org" in original
+    assert "example-password" not in original and env.stat().st_mode & 0o777 == 0o600
+    current = site.read_text()
+    assert "@feed path /loon/* /s/*" in current
+    assert "@admin path /manager /manager/* /api/* /static/*" in current
+    assert "basic_auth {" in current
+    legacy = current.replace("/loon/* /s/*", "/loon/*")
+    site.unlink()
+    old.write_text(legacy + "# custom\n")
+    assert install("ok") != 0 and not site.exists()
+    assert old.read_text().endswith("# custom\n")
+    old.write_text(legacy)
+    for mode in ("fail", "invalid", "interrupt"):
+        assert install(mode) != 0
+        assert old.read_text() == legacy and list(sites.iterdir()) == [old]
+    assert install("ok") == 0 and install("ok") == 0
+    assert list(sites.iterdir()) == [site] and site.read_text() == current
+    assert env.read_text() == original
+    site.write_text("# previous site\n")
+    assert install("fail") != 0 and site.read_text() == "# previous site\n"
 
 
 def test_backup_stops_services_and_archives_only_environment_and_data():
@@ -114,9 +174,9 @@ def test_backup_stops_services_and_archives_only_environment_and_data():
 def test_deployment_docs_describe_host_caddy_and_legacy_migration():
     docs = (ROOT / "DEPLOY.md").read_text(encoding="utf-8")
     for phrase in (
-        "/opt/loon-vps-cleaner",
+        "/opt/keepraw-rules",
         "127.0.0.1:8110",
-        "/etc/caddy/sites/loon-vps-cleaner.caddy",
+        "/etc/caddy/sites/keepraw-rules.caddy",
         "DEPLOYMENT_MODE=standalone",
         "COMPOSE_PROJECT_NAME",
         "host.docker.internal",
@@ -130,7 +190,10 @@ def test_deployment_docs_describe_host_caddy_and_legacy_migration():
         if line.startswith("## ")
     ]
     assert sections == ["基本信息", "首次部署", "升级", "备份", "恢复", "下线"]
-    assert "DEPLOY.md" in (ROOT / "README.md").read_text(encoding="utf-8")
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    assert "DEPLOY.md" in readme
+    assert [line[3:] for line in readme.splitlines() if line.startswith("## ")] == [
+        "这是什么", "本地运行", "测试", "配置", "部署"]
 
 
 def test_admin_password_minimum_is_ten_characters_without_complexity_rules():
