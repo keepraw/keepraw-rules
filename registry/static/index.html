@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="referrer" content="no-referrer" />
-  <title>Loon VPS Cleaner</title>
+  <title>Keepraw Rules</title>
   <script>document.documentElement.dataset.theme = localStorage.getItem("theme") || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");</script>
   <link rel="stylesheet" href="/static/keepraw/design-system/theme.css" />
   <link rel="stylesheet" href="/static/keepraw/design-system/components.css" />
@@ -12,24 +12,124 @@
 </head>
 <body class="kr-ui">
   <header><div class="masthead">
-    <div class="brand"><img class="light-logo" src="/static/keepraw/logo/svg/keepraw-lockup-light.svg" alt="Keepraw" height="24"><img class="dark-logo" src="/static/keepraw/logo/svg/keepraw-lockup-dark.svg" alt="Keepraw" height="24"><h1 class="kr-page-title">Loon VPS Cleaner</h1></div>
+    <div class="brand"><img class="light-logo" src="/static/keepraw/logo/svg/keepraw-lockup-light.svg" alt="Keepraw" height="24"><img class="dark-logo" src="/static/keepraw/logo/svg/keepraw-lockup-dark.svg" alt="Keepraw" height="24"><h1 class="kr-page-title">Keepraw Rules</h1></div>
     <button class="kr-button" id="theme-toggle">切换深色主题</button>
-    <p class="kr-caption" id="tagline">多机场订阅 / 永久排除 / 一个订阅、四个手动策略组</p>
   </div></header>
-  <main>
-    <section class="panel">
+  <div class="workspace">
+    <nav class="kr-nav" data-layout="rail" aria-label="管理">
+      <a href="#personal">个人规则</a>
+      <a href="#groups">策略组与规则库</a>
+      <a href="#publish">预览与发布</a>
+      <a href="#clients">客户端订阅</a>
+      <a href="#providers">机场与节点</a>
+      <a href="#exclusions">节点排除</a>
+    </nav>
+    <main>
+      <div class="heading" id="draft-bar">
+        <div class="kr-actions">
+          <span class="kr-badge" id="draft-state" role="status">读取草稿</span>
+          <span class="kr-caption" id="release-state"></span>
+        </div>
+        <div class="kr-actions">
+          <button class="kr-button" id="discard">重新载入</button>
+          <button class="kr-button" id="preview">保存并预览</button>
+        </div>
+      </div>
+      <p class="kr-alert" data-tone="error" id="load-issue" hidden></p>
+      <section data-page="personal" class="panel">
+        <div class="heading">
+          <h2 class="kr-section-heading">个人规则 <span class="kr-badge" id="rule-count">0</span></h2>
+          <div class="kr-actions">
+            <button class="kr-button" id="import-omega">导入 ZeroOmega</button>
+            <button class="kr-button" data-variant="primary" id="new-domain">新增规则</button>
+          </div>
+        </div>
+        <p class="kr-caption">按顺序匹配已启用的规则。先查个人规则，再查 GFWList，最后使用默认出口。</p>
+        <div class="rule-tools">
+          <input type="search" class="kr-input" placeholder="搜索域名或分类" aria-label="搜索域名或分类" id="domain-search">
+          <select class="kr-select" id="domain-filter" aria-label="按策略筛选"></select>
+          <button class="kr-button" id="bulk-edit">批量修改</button>
+        </div>
+        <div class="kr-table-wrap" id="domain-wrap" hidden>
+          <table class="kr-table" data-density="compact">
+            <thead><tr><th><input type="checkbox" id="all-page" aria-label="选择本页"></th><th>顺序</th><th>域名与分类</th><th>Loon</th><th>电脑</th><th>启用</th><th>操作</th></tr></thead>
+            <tbody id="domain-rows"></tbody>
+          </table>
+        </div>
+        <div class="kr-empty" id="first-rule">
+          <h3 class="kr-card-title">从现有的自动切换规则开始</h3>
+          <p>选择 ZeroOmega 导出的 .bak 或 .json 备份，或手动添加一个域名。</p>
+        </div>
+        <nav class="kr-pagination" id="domain-pager" aria-label="规则分页">
+          <span id="domain-info"></span>
+          <div class="kr-actions"><button class="kr-button" data-size="compact" id="domain-prev">上一页</button><button class="kr-button" data-size="compact" id="domain-next">下一页</button></div>
+        </nav>
+      </section>
+      <section class="panel" data-page="personal">
+        <h2 class="kr-section-heading">分流查询</h2>
+        <form class="form-row" id="lookup">
+          <label class="kr-field"><span class="kr-label">查询草稿中的域名</span><input id="lookup-domain" required class="kr-input kr-mono" placeholder="www.example.com"></label>
+          <button class="kr-button" type="submit">查询</button>
+        </form>
+        <p id="match-result" role="status" hidden class="kr-alert" data-tone="info"></p>
+        <p class="kr-caption">仅模拟域名规则。实际结果还取决于网址路径、本地规则、插件和 IP 归属。</p>
+      </section>
+      <section class="panel" data-page="groups" hidden>
+        <div class="heading"><h2 class="kr-section-heading">手动策略组</h2><button id="new-group" class="kr-button">新增策略组</button></div>
+        <p class="kr-caption">Loon 按地区筛选已清洗节点。v2rayN 可绑定唯一的节点或策略组别名，留空使用当前代理。别名须与客户端一致。</p>
+        <div id="group-list"></div>
+      </section>
+      <section class="panel" data-page="groups" hidden>
+        <h2 class="kr-section-heading">默认出口</h2>
+        <div class="form-row">
+          <label class="kr-field"><span class="kr-label">Loon</span><select id="loon-default" class="kr-select"></select></label>
+          <label class="kr-field"><span class="kr-label">电脑</span><select id="pc-default" class="kr-select"></select></label>
+          <label class="kr-field"><span class="kr-label">Loon DNS，可选</span><input class="kr-input" id="dns" placeholder="最多 4 个 IP，用逗号分隔"></label>
+        </div>
+        <label><input type="checkbox" id="china"> Loon 直连中国大陆 IP</label>
+      </section>
+      <section class="panel" data-page="groups" hidden>
+        <div class="heading"><h2 class="kr-section-heading">GFWList</h2><button class="kr-button" id="refresh-list">更新规则库</button></div>
+        <div class="kr-actions">
+          <label><input id="gfw" type="checkbox"> 启用规则库</label>
+          <select class="kr-select" aria-label="规则库代理策略" id="library-group"></select>
+        </div>
+        <p id="library-status" class="kr-caption"></p>
+        <p class="kr-caption">手动更新后预览并发布。启用后每天北京时间 05:00 刷新已发布方案，失败保留上次结果。</p>
+      </section>
+      <section class="panel" data-page="publish" hidden>
+        <div class="heading">
+          <h2 class="kr-section-heading">发布预览</h2>
+          <button class="kr-button" id="release" data-variant="primary">发布配置</button>
+        </div>
+        <p id="review-note" class="kr-caption"></p>
+        <div id="review-warnings"></div>
+        <select class="kr-select" id="preview-file" aria-label="预览文件"></select>
+        <pre class="kr-evidence" id="preview-body" tabindex="0"></pre>
+      </section>
+      <section class="panel" data-page="publish" hidden>
+        <h2 class="kr-section-heading">最近发布</h2>
+        <p class="kr-caption">最多保留 20 个版本。恢复会把历史方案载入草稿，使用当前规则库和节点，确认发布后生效。</p>
+        <div id="history"></div>
+      </section>
+      <section class="panel" data-page="clients" hidden>
+        <h2 class="kr-section-heading">客户端订阅</h2>
+        <p class="kr-caption">链接含私密令牌，仅供自己的设备使用。各客户端独立换发，旧链接立即失效。</p>
+        <div id="client-list"></div>
+      </section>
+    <section class="panel" data-page="providers" hidden>
       <div class="heading"><h2 class="kr-section-heading" id="stats-heading">总览</h2><button class="kr-button" id="sync-all" data-variant="primary">刷新全部机场</button></div>
       <div id="stats" class="metrics"><span class="kr-loading" role="status">正在加载</span></div>
       <p id="notice" class="kr-caption">每天北京时间 05:00 刷新；不自动测速、不延迟排序。</p>
     </section>
 
-    <section class="panel">
+    <section class="panel" data-page="clients" hidden>
       <h2 class="kr-section-heading" id="feeds-heading">Loon 订阅出口</h2>
       <div id="feeds" class="feed-list"><span class="kr-loading" role="status">正在加载</span></div>
-      <p id="feeds-note" class="kr-caption">只需将这一个订阅地址添加到 Loon 一次。VPS 会给节点名加上 HK - / US - / JP - 前缀，Loon 用三个轻量筛选器建立地区策略组；海外策略组包含全部节点。</p>
+      <p id="feeds-note" class="kr-caption">已有配置仍可使用原链接。导入 Keepraw Rules 完整配置后无需再添加。VPS 会给节点名加上 HK - / US - / JP - 前缀，Loon 用三个轻量筛选器建立地区策略组；海外策略组包含全部节点。</p>
     </section>
 
-    <section class="panel">
+    <section class="panel" data-page="providers" hidden>
       <h2 class="kr-section-heading" id="sources-heading">机场订阅源</h2>
       <form id="source-add" class="form-row">
         <label class="kr-field" id="source-name-label"><span class="kr-label">机场名称</span> <input class="kr-input" id="source-name" required maxlength="80" placeholder="机场 A" /></label>
@@ -40,7 +140,7 @@
       <div id="sources"><span class="kr-loading" role="status">正在加载</span></div>
     </section>
 
-    <section class="panel">
+    <section class="panel" data-page="providers" hidden>
       <div class="heading"><h2 class="kr-section-heading" id="nodes-heading">节点管理</h2><button class="kr-button" id="nodes-reload">重新加载</button></div>
       <div class="form-row filterrow">
         <label class="kr-field" id="filter-search-label"><span class="kr-label">搜索</span> <input class="kr-input" id="node-q" placeholder="名称或服务器" /></label>
@@ -53,7 +153,7 @@
       <nav class="kr-pagination" aria-label="节点分页"><span id="page-info"></span><div class="kr-actions"><button data-size="compact" class="kr-button" id="page-prev">上一页</button><button data-size="compact" class="kr-button" id="page-next">下一页</button></div></nav>
     </section>
 
-    <section class="panel">
+    <section class="panel" data-page="exclusions" hidden>
       <h2 class="kr-section-heading" id="rules-heading">持久排除正则</h2>
       <p id="rules-note" class="kr-caption">输入正则表达式后，每次刷新都会自动过滤匹配节点。人工保留的节点优先级更高。</p>
       <form id="rule-add" class="form-row">
@@ -64,7 +164,17 @@
       <div id="rules"></div>
     </section>
     <div id="toast" class="kr-alert" hidden role="status" aria-live="polite"></div>
-  </main>
+    </main>
+  </div>
+  <dialog id="editor" class="kr-dialog">
+    <form id="edit-form">
+      <div class="heading"><h2 class="kr-section-heading" id="edit-title"></h2><button type="button" class="kr-button" id="cancel-edit" data-size="compact">取消</button></div>
+      <div id="edit-fields"></div>
+      <p id="edit-error" class="kr-validation" role="alert" hidden></p>
+      <div class="kr-actions"><button class="kr-button" type="submit" id="edit-ok" data-variant="primary">应用到草稿</button></div>
+    </form>
+  </dialog>
   <script src="/static/app.js" defer></script>
+  <script src="/static/routing.js" defer></script>
 </body>
 </html>

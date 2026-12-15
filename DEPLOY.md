@@ -6,41 +6,79 @@
 
 | 项 | 值 |
 | --- | --- |
-| 域名 | 安装时填写 |
+| 域名 | 首次部署由安装脚本询问，只存入本机配置 |
 | 服务器 | 域名解析到的那台机器 |
-| 目录 | `/opt/loon-vps-cleaner` |
+| 目录 | `/opt/keepraw-rules` |
 | 本机端口 | `127.0.0.1:8110` |
 | 公网端口 | 无；HTTP 和 HTTPS 由宿主机 Caddy 提供 |
-| 站点配置 | `/etc/caddy/sites/loon-vps-cleaner.caddy` |
+| 站点配置 | `/etc/caddy/sites/keepraw-rules.caddy` |
 | 数据 | `data/registry`、`data/sub-store` 和 `.env` |
 | 密钥 | `.env` 里的 `ADMIN_HASH`、`SUBSTORE_SECRET_PATH`、`SNAPSHOT_KEY`、`FINGERPRINT_KEY` 和各个 `FEED_TOKEN_*` |
-| 依赖的外部服务 | 无；入口为宿主机 Caddy |
+| 依赖的外部服务 | 用户添加的订阅源，启用 GFWList 后还要访问 GitHub Raw |
 
 ## 首次部署
 
-先将域名指向这台机器。下载并审查 keepraw/ops 的 [host/bootstrap.sh](https://github.com/keepraw/ops/blob/main/host/bootstrap.sh)，以下命令都以 root 执行：
+已经部署 loon-vps-cleaner 时直接看「升级」。新安装先将域名指向这台机器。下载并审查 keepraw/ops 的 [host/bootstrap.sh](https://github.com/keepraw/ops/blob/main/host/bootstrap.sh)，以下命令都以 root 执行：
 
 ```bash
 curl -fsSLo /tmp/keepraw-ops-bootstrap.sh https://raw.githubusercontent.com/keepraw/ops/main/host/bootstrap.sh
 less /tmp/keepraw-ops-bootstrap.sh
 bash /tmp/keepraw-ops-bootstrap.sh
-git clone https://github.com/keepraw/loon-vps-cleaner.git /opt/loon-vps-cleaner
-cd /opt/loon-vps-cleaner
+git clone https://github.com/keepraw/keepraw-rules.git /opt/keepraw-rules
+cd /opt/keepraw-rules
 bash setup.sh
 curl -fsS http://127.0.0.1:8110/api/status
 ```
 
-首次运行时，输入域名、管理员用户名和至少 10 位的密码。设置完成后，打开 `https://<域名>/manager/`，用管理员账号验证能够登录。
+首次运行时按提示输入域名（不带协议或路径）、管理员用户名和至少 10 位的密码。脚本生成权限为 600 的 `.env`。保留 `DOMAIN` 和 `PUBLIC_BASE_URL` 的对应关系，后者是带 https 前缀的完整地址。更换域名时同时调整这两个字段，重新执行 `bash setup.sh` 并在客户端更换链接。
+
+打开 `https://<域名>/manager/`，确认需要管理员登录。管理页面、静态资源和 `/api/*` 由宿主机 Caddy 执行 Basic Auth。原有 `/loon/*` 和新 `/s/*` 由 Registry 检查订阅令牌。禁止将 Registry 或 Sub-Store 直接暴露到公网。站点配置由安装脚本生成，校验后重载。
+
+日常检查在 `/opt/keepraw-rules` 内执行。Registry 的 8000 端口仅映射到本机 8110。Sub-Store 的 3000 端口仅在 Compose 默认网络中可见。
+
+```bash
+docker compose ps
+docker compose logs --tail=100 registry sub-store
+docker compose config --quiet
+```
 
 ## 升级
 
+### 已使用 keepraw-rules 部署
+
 ```bash
-cd /opt/loon-vps-cleaner
+cd /opt/keepraw-rules
 bash backup.sh
-git pull
-docker compose up -d --build
+git pull --ff-only
+bash setup.sh
 curl -fsS http://127.0.0.1:8110/api/status
 ```
+
+### 从宿主机 Caddy 版 loon-vps-cleaner 迁移
+
+同一台机器沿用原域名和 8110 端口。请在旧目录拉取新版之前完成备份，保留旧目录以便回退。先确认旧站点是原安装脚本生成的 `/etc/caddy/sites/loon-vps-cleaner.caddy`，且新目录和新站点文件都不存在。以下步骤在同一台机器上以 root 运行，任一步骤失败请停止并检查。
+
+```bash
+cd /opt/loon-vps-cleaner
+docker compose ps
+bash backup.sh
+umask 022
+git clone https://github.com/keepraw/keepraw-rules.git /opt/keepraw-rules
+docker compose down
+cd /opt/keepraw-rules
+cp -p /opt/loon-vps-cleaner/.env .env
+cp -a /opt/loon-vps-cleaner/data ./data
+sed -i '/^COMPOSE_PROJECT_NAME=/d' .env
+docker compose config --quiet
+bash setup.sh
+curl -fsS http://127.0.0.1:8110/api/status
+```
+
+旧服务停止后才复制数据。脚本沿用原管理员密码哈希、订阅令牌和加密密钥。只有旧站点与原安装脚本生成的内容一致时才迁移。发现自定义内容时会停止，避免覆盖其他配置。切换后只保留 `/etc/caddy/sites/keepraw-rules.caddy`。验证或重载失败会恢复原站点文件。不要同时启动两个项目。
+
+核对原订阅、手动排除和节点数量。首次升级后，在「客户端订阅」中从快照重新生成节点或刷新机场以生成 v2rayN 订阅。先在独立配置中试用新链接。保留旧目录至验证完成，旧目录的备份仍可使用。
+
+若需回退，先在新目录运行 `docker compose down`。确认新站点文件由本次安装生成后，移除该文件，回到未更新的 `/opt/loon-vps-cleaner` 执行 `bash setup.sh` 重建旧服务和站点。核对原订阅。回退使用迁移前的数据，之后在新服务写入的修改仅保留在新目录。
 
 ### 从项目自带 Caddy 的旧安装迁移
 
@@ -48,7 +86,7 @@ curl -fsS http://127.0.0.1:8110/api/status
 
 停旧容器之前，确认旧 `caddy-sites/` 里的每个其他站点都已由各自项目搬到 `/etc/caddy/sites/`，其中的 `host.docker.internal` 要换成 `127.0.0.1`；没搬完不要继续。
 
-以下命令以 root 执行。本次旧容器已执行 `docker compose down`，`/opt/loon-vps-cleaner`、`.env` 和 `data/` 保留。
+以下命令以 root 执行。完成其他站点的迁移后，在旧目录执行 `docker compose down`，保留 `/opt/loon-vps-cleaner`、`.env` 和 `data/`。
 
 1. 在旧容器已停、数据不再写入时，以 root 进入旧目录，直接备份 `.env` 和整个 `data/`。不要运行旧 `backup.sh`；它还要求旧反向代理文件存在。
 
@@ -69,8 +107,8 @@ curl -fsS http://127.0.0.1:8110/api/status
    cd /opt
    mv loon-vps-cleaner loon-vps-cleaner-legacy
    umask 022
-   git clone https://github.com/keepraw/loon-vps-cleaner.git /opt/loon-vps-cleaner
-   cd /opt/loon-vps-cleaner
+   git clone https://github.com/keepraw/keepraw-rules.git /opt/keepraw-rules
+   cd /opt/keepraw-rules
    cp -p /opt/loon-vps-cleaner-legacy/.env .env
    cp -a /opt/loon-vps-cleaner-legacy/data/ data/
    sed -i '/^COMPOSE_PROJECT_NAME=/d' .env
@@ -78,31 +116,31 @@ curl -fsS http://127.0.0.1:8110/api/status
 
    必须去掉旧 `.env` 的 `COMPOSE_PROJECT_NAME`，否则它会覆盖 `compose.yaml` 固定的项目名。其余五个旧变量 `DEPLOYMENT_MODE`、`PROXY_TYPE`、`PROXY_DOCKER_NETWORK`、`REGISTRY_HOST_PORT` 和 `SUBSTORE_IMAGE` 可留可删。留着只会多出五个 Registry 不读取的容器环境变量，不改变部署模式、网络、端口或镜像。保留原有的 `ADMIN_HASH` 和其他密钥；如果旧 `ADMIN_HASH` 为空，停止迁移。
 
-   如果已在 `umask 077` 下克隆，容器内的 UID 10001 会读不到 `/app/app.py`。在 `/opt/loon-vps-cleaner` 依次执行 `umask 022` 和 `chmod -R a+rX registry`，再执行第 4 步重建镜像。
+   如果已在 `umask 077` 下克隆，容器内的 UID 10001 会读不到 `/app/app.py`。在 `/opt/keepraw-rules` 依次执行 `umask 022` 和 `chmod -R a+rX registry`，再执行第 4 步重建镜像。
 
 4. 执行 `bash setup.sh`，再执行 `curl -fsS http://127.0.0.1:8110/api/status`。用原管理员账号登录管理页面，确认已有数据和订阅仍在，再确认其他站点的访问正常。
 
 ## 备份
 
-在项目目录执行 `bash backup.sh`。脚本会短暂停止 Registry 和 Sub-Store，只把 `.env`、`data/registry` 和 `data/sub-store` 打包到 `backups/loon-cleaner-<UTC 时间>.tar.gz`。备份含凭据；不要提交或公开。每次升级前备份一次，并把副本保存在受访问控制的异机存储。
+在项目目录执行 `bash backup.sh`。脚本会短暂停止 Registry 和 Sub-Store，只把 `.env`、`data/registry` 和 `data/sub-store` 打包到 `backups/keepraw-rules-<UTC 时间>.tar.gz`。备份含凭据；不要提交或公开。每次升级前备份一次，并把副本保存在受访问控制的异机存储。
 
-用 `tar -tzf backups/loon-cleaner-<UTC 时间>.tar.gz` 检查压缩包能读取且包含三项内容；要确认可以恢复，按下一节在测试机器上还原，并在切换 DNS 前检查服务。
+用 `tar -tzf backups/keepraw-rules-<UTC 时间>.tar.gz` 检查压缩包能读取且包含三项内容；要确认可以恢复，按下一节在测试机器上还原，并在切换 DNS 前检查服务。
 
 ## 恢复
 
 1. 在新机器执行 keepraw/ops 的 `host/bootstrap.sh`。
-2. 克隆仓库：`git clone https://github.com/keepraw/loon-vps-cleaner.git /opt/loon-vps-cleaner`。
-3. 在 `/opt/loon-vps-cleaner` 解包备份，将 `.env`、`data/registry` 和 `data/sub-store` 放回原位。
-4. 在 `/opt/loon-vps-cleaner` 执行 `docker compose up -d`。
-5. 执行 `bash setup.sh`，用恢复的 `.env` 重新生成 `/etc/caddy/sites/loon-vps-cleaner.caddy` 并重新加载 Caddy。
+2. 克隆仓库：`git clone https://github.com/keepraw/keepraw-rules.git /opt/keepraw-rules`。
+3. 在 `/opt/keepraw-rules` 解包备份，将 `.env`、`data/registry` 和 `data/sub-store` 放回原位。
+4. 在 `/opt/keepraw-rules` 执行 `docker compose up -d`。
+5. 执行 `bash setup.sh`，用恢复的 `.env` 重新生成 `/etc/caddy/sites/keepraw-rules.caddy` 并重新加载 Caddy。
 6. 把域名的 DNS 指向新机器。
 
 ## 下线
 
 ```bash
-cd /opt/loon-vps-cleaner
+cd /opt/keepraw-rules
 docker compose down
-rm /etc/caddy/sites/loon-vps-cleaner.caddy
+rm /etc/caddy/sites/keepraw-rules.caddy
 caddy validate --config /etc/caddy/Caddyfile
 systemctl reload caddy
 ```

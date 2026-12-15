@@ -25,12 +25,18 @@ jobs:
         run: python -m pip install -r registry/requirements.txt pytest pyyaml
       - name: Check syntax
         run: |
-          bash -n setup.sh backup.sh
-          python -m compileall -q registry/tests
+          bash -n setup.sh
+          bash -n backup.sh
           node --check registry/static/app.js
-          python -m compileall -q registry/app.py registry/core.py
+          node --check registry/static/routing.js
+          python -m compileall -q registry
       - name: Test Node Registry (mocked Sub-Store)
         run: python -m pytest -q registry/tests
+      - name: Check Compose configuration
+        run: |
+          cp compose.yaml "$RUNNER_TEMP/compose.yaml"
+          cp .env.example "$RUNNER_TEMP/.env"
+          (cd "$RUNNER_TEMP" && docker compose config --quiet)
       - name: Check public source package hygiene
         run: |
           test ! -e .env

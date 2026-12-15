@@ -3,7 +3,7 @@ WORKDIR /app
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt && useradd --uid 10001 --system --no-create-home app
-COPY app.py core.py ./
+COPY app.py core.py routing.py publications.py ./
 COPY static/ ./static/
 USER 10001
 EXPOSE 8000

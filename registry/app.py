@@ -1,4 +1,4 @@
-"""Private Loon subscription cleaner and persistent node registry.
+"""Keepraw Rules subscription cleaner and persistent node registry.
 
 Sub-Store owns both parsing and final Loon serialization. This service owns
 selection, durable identifiers and snapshots; it never interprets proxy URI.
@@ -12,6 +12,7 @@ import os
 import re
 import secrets
 import sqlite3
+import sys
 import time
 import uuid
 import zlib
@@ -28,13 +29,16 @@ from fastapi.responses import HTMLResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from publications import Publications, init_publications, encode_pc_nodes
 from core import (
     REGIONS, endpoint_key, filter_reason, node_fingerprint, normalize_name,
     region_for, safe_label, valid_proxy, valid_upstream_url,
 )
 
-logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-LOG = logging.getLogger("loon-cleaner")
+logging.basicConfig(stream=sys.stdout, level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+# Request URLs contain private subscription paths.
+logging.getLogger("httpx").setLevel(logging.WARNING)
+LOG = logging.getLogger("keepraw-rules")
 DB_PATH = os.environ.get("DB_PATH", "/data/registry.sqlite3")
 SUBSTORE_API = os.environ.get("SUBSTORE_API", "http://sub-store:3000").rstrip("/")
 PUBLIC_BASE_URL = os.environ.get("PUBLIC_BASE_URL", "https://example.invalid").rstrip("/")
@@ -65,15 +69,19 @@ def now() -> int:
     return int(time.time())
 
 
-def encode_snapshot(nodes: list[dict]) -> bytes:
+def encode_snapshot(nodes: list[dict] | dict | str) -> bytes:
     payload = json.dumps(nodes, separators=(",", ":"), ensure_ascii=False).encode()
     return CIPHER.encrypt(zlib.compress(payload, 6))
 
 
-def decode_snapshot(raw: bytes | None) -> list[dict]:
+def decode_snapshot(raw: bytes | None) -> list[dict] | dict | str:
     if not raw:
         return []
     return json.loads(zlib.decompress(CIPHER.decrypt(raw)))
+
+
+publications = Publications(connect, encode_snapshot, decode_snapshot,
+                            lambda value: CIPHER.decrypt(value).decode(), PUBLIC_BASE_URL)
 
 
 def init_db():
@@ -142,6 +150,7 @@ def init_db():
                 value TEXT NOT NULL
             );
         """)
+        init_publications(db)
 
 
 async def substore(method: str, path: str, payload: dict | None = None, params: dict | None = None):
@@ -269,7 +278,7 @@ def render_plan(db: sqlite3.Connection):
             label = original
             suffix = 2
             while label in name_used:
-                label = safe_label(f"{original} #{suffix}")
+                label = f"{original[:90]} #{suffix}"
                 suffix += 1
             proxy["name"] = label
             name_used.add(label)
@@ -302,8 +311,21 @@ async def publish_cached_locked():
             f"Sub-Store omitted {len(proxies) - len(entries)} unsupported/invalid nodes"
         )
         staged[region] = (output + "\n", len(entries), warning)
-    # Keep the previous four published feeds intact if any earlier step fails.
+    # Both clients use the same filtered snapshot. Do not serve a previously
+    # excluded node to Windows if its conversion fails after a change.
+    total = len(buckets["overseas"])
+    pc_nodes, pc_count = None, 0
+    if total:
+        try:
+            response = await substore("GET", "/download/clean_overseas/URI", params={"noFlow": "true"})
+            encoded, pc_count = encode_pc_nodes(response.text, total)
+            pc_nodes = encode_snapshot(encoded)
+        except Exception as exc:
+            LOG.warning("Desktop conversion failed: type=%s", type(exc).__name__)
+    # Keep the previous four published feeds intact if any Loon step fails.
     with connect() as db:
+        db.execute("UPDATE routing_state SET pc_nodes=?,pc_count=?,pc_skipped=?",
+                   (pc_nodes, pc_count, total - pc_count))
         for region, (text, count, warning) in staged.items():
             db.execute("""
                 INSERT INTO feeds(region,content,count,warning,published_at)
@@ -362,7 +384,7 @@ async def refresh_all(source_filter: str | None = None):
         try:
             result = await publish_cached_locked()
         except Exception as exc:
-            LOG.exception("Publishing failed")
+            LOG.error("Publishing failed: type=%s", type(exc).__name__)
             raise HTTPException(502, "Publishing failed; last published feeds were preserved") from exc
         return {"updated": good, "failed": errors, **result}
 
@@ -377,12 +399,18 @@ async def daily_task():
         with connect() as db:
             previous = db.execute("SELECT value FROM scheduler WHERE key='daily_run'").fetchone()
             source_count = db.execute("SELECT COUNT(*) FROM sources WHERE enabled=1").fetchone()[0]
-        if source_count == 0 or (previous and previous[0] == today) or SYNC_LOCK.locked():
+        if (previous and previous[0] == today) or SYNC_LOCK.locked():
             continue
+        if publications.scheduled():
+            try:
+                await publications.refresh(automatic=True)
+            except Exception as exc:
+                LOG.warning("Rule library refresh failed: type=%s", type(exc).__name__)
         try:
-            await refresh_all()
-        except Exception:
-            LOG.exception("Scheduled daily refresh failed; cached feeds remain available")
+            if source_count:
+                await refresh_all()
+        except Exception as exc:
+            LOG.warning("Scheduled refresh failed: type=%s", type(exc).__name__)
         finally:
             with connect() as db:
                 db.execute("INSERT INTO scheduler(key,value) VALUES('daily_run',?) "
@@ -403,7 +431,8 @@ async def lifespan(_app):
             pass
 
 
-app = FastAPI(title="Loon VPS Cleaner", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
+app = FastAPI(title="Keepraw Rules", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
+app.include_router(publications.router())
 app.mount("/static", StaticFiles(directory=str(Path(__file__).parent / "static")), name="static")
 
 
@@ -442,6 +471,7 @@ def status():
     # Run SQLite/regex scan in FastAPI's threadpool, not the event loop.
     # Only fetch columns needed for the summary and count in one pass.
     with connect() as db:
+        pc = db.execute("SELECT pc_count,pc_skipped FROM routing_state").fetchone()
         src = db.execute("SELECT COUNT(*) FROM sources WHERE enabled=1").fetchone()[0]
         records = [dict(x) for x in db.execute("""
             SELECT n.source_id, n.last_name, n.status,
@@ -460,7 +490,7 @@ def status():
             review += 1
         elif reason:
             exc += 1
-    return {"sources": src, "nodes": len(records), "excluded": exc, "review": review,
+    return {**dict(pc), "sources": src, "nodes": len(records), "excluded": exc, "review": review,
             "feeds": feeds, "syncing": SYNC_LOCK.locked(), "daily_at": "05:00 Asia/Shanghai"}
 
 
@@ -715,4 +745,7 @@ async def check_admin_origin(request: Request, call_next):
         origin = request.headers.get("origin")
         if origin and origin.rstrip("/") != PUBLIC_BASE_URL:
             return PlainTextResponse("Cross-origin admin request rejected", status_code=403)
-    return await call_next(request)
+    response = await call_next(request)
+    if request.url.path.startswith(("/api/", "/s/", "/manager/")):
+        response.headers["Cache-Control"] = "private, no-store"
+    return response

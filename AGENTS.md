@@ -57,7 +57,7 @@
 
 ### 这是什么
 
-Loon VPS Cleaner 是供 Loon 用户自托管的多机场订阅清洗服务。它生成订阅，不转发用户的代理流量。
+Keepraw Rules 是自托管的订阅清洗与分流管理服务，生成 Loon、v2rayN 和 ZeroOmega 资源。代理流量由客户端处理。
 
 ### 技术栈
 
@@ -69,6 +69,7 @@ Registry 使用 Python、FastAPI、Uvicorn 和 SQLite。管理界面用 HTML、C
 | --- | --- |
 | `registry/app.py` | API、刷新和发布流程 |
 | `registry/core.py` | 节点身份和过滤规则 |
+| `registry/routing.py`、`registry/publications.py` | 域名规则、客户端格式、草稿与发布历史 |
 | `registry/static/` | 管理界面 |
 | `registry/tests/` | API、核心规则和部署检查 |
 | `compose.yaml`、`setup.sh`、`backup.sh` | 部署、配置和备份脚本 |
@@ -82,7 +83,7 @@ Registry 使用 Python、FastAPI、Uvicorn 和 SQLite。管理界面用 HTML、C
 | 本地运行 | 按 `DEPLOY.md` 配置后执行 `docker compose up -d --build` |
 | 安装测试依赖 | `python -m pip install -r registry/requirements.txt pytest pyyaml` |
 | 测试 | `python -m pytest -q registry/tests` |
-| 检查格式和类型 | 没有单独命令；语法检查用 `bash -n setup.sh backup.sh`、`python -m compileall -q registry`、`node --check registry/static/app.js` |
+| 检查格式和类型 | 没有单独命令；语法检查用 `bash -n setup.sh backup.sh`、`python -m compileall -q registry`、`node --check registry/static/app.js`、`node --check registry/static/routing.js` |
 | 校验 Compose | `docker compose config --quiet`（需准备 `.env`） |
 
 ### 不许动的地方
