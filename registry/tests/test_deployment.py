@@ -116,7 +116,7 @@ systemctl() { [[ $1 != reload || $mode != fail ]]; }
 caddy() {
   case $1 in
     version) echo v2.10.0 ;;
-    hash-password) echo 'test-hash' ;;
+    hash-password) IFS= read -r password && echo 'test-hash' ;;
     validate)
       if [[ $mode == interrupt ]]; then kill -TERM "$$"; fi
       [[ $mode != invalid ]] ;;

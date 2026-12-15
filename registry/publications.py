@@ -243,7 +243,7 @@ class Publications:
             total = counts.pop("OVERSEAS", 0)
             counts["OTHER"] = max(0, total - sum(counts.values()))
             if not total:
-                warnings.append("Loon 暂无已发布节点，请先在「机场与节点」添加或刷新机场")
+                warnings.append("Loon 完整配置暂无可用节点。仍可发布 v2rayN 路由和 ZeroOmega 规则。")
             else:
                 used = {r.target for r in plan.rules if r.enabled} | {plan.loon_default}
                 if plan.gfw:

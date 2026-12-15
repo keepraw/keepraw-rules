@@ -34,7 +34,7 @@
     $("release-state").textContent = state.history.length ? "当前版本 v" + state.history[0].version : "首次发布前不会生成链接";
     $("release").disabled = dirty || state.published;
     $("review-note").textContent = dirty ? "更改尚未保存，请先保存并预览。" :
-      "预览中隐藏了真实域名和令牌。规则变更需在客户端刷新或重新导入。";
+      "预览中隐藏了服务地址和令牌，个人规则中的域名仍可见。规则变更需在客户端刷新或重新导入。";
     $("preview-file").hidden = $("preview-body").hidden = $("review-warnings").hidden = dirty;
   }
   function modify() {
@@ -429,15 +429,15 @@
     const area = $("client-list");
     area.replaceChildren();
     if (!state.history.length) {
-      area.append(txt("p", "发布第一版配置后，可复制各客户端链接。", "kr-caption"),
+      area.append(txt("p", "首次发布后可复制各客户端链接。仅发布 v2rayN 路由和 ZeroOmega 规则时，无需添加机场。", "kr-caption"),
         mkButton("前往预览", () => location.hash = "publish"));
       return;
     }
     const names = {"profile.lcf":"复制完整配置", "nodes":"复制节点订阅",
       "browser.json":"复制 ZeroOmega 配套路由", "routes.json":"复制独立分流路由", "switchy.txt":"复制规则列表"};
     const hints = {
-      loon: ["Loon", "首次使用请导入新配置。修改主配置后需重新导入，单独修改远程规则时刷新订阅即可。"],
-      v2rayn: ["v2rayN", "将节点地址添加为订阅分组。仅用 ZeroOmega 时选配套路由，启用系统代理时选独立分流路由。二选一，从 URL 导入并设为活动规则。更新节点不会重新导入路由。"],
+      loon: ["Loon", "点击「导入 Loon」添加完整配置，已包含节点和远程规则链接。主配置变化时重新导入，只有远程规则变化时刷新订阅即可。"],
+      v2rayn: ["v2rayN", "保留现有节点时只需导入路由。使用 ZeroOmega 自动切换选配套路由，使用系统代理选独立分流路由。在「设置 → 路由设置 → 添加规则集」填写地址，点击「从订阅 Url 中导入规则」，保存后设为活动规则。"],
       zeroomega: ["ZeroOmega", "在新的自动切换情景中选择 Switchy 格式，匹配走本地代理，默认直连。确认正常后再停用原情景。"]
     };
     for (const [client, links] of Object.entries(state.links)) {
@@ -481,7 +481,8 @@
   }
   function drawCounts(data) {
     if ($("pc-count")) $("pc-count").textContent = "可用节点 " + data.pc_count + " 个，未转换 " +
-      data.pc_skipped + " 个。" + (data.pc_count ? "" : "请添加机场或从已有快照重新生成。");
+      data.pc_skipped + " 个。" + (data.pc_count ? "需要这些节点时，将节点订阅地址填入「订阅分组设置」。" :
+        "路由仍可正常使用。如需节点订阅，请添加机场或从已有快照重新生成。");
   }
   async function refreshCounts() {
     try { drawCounts(await request("/api/status")); } catch (err) { toast(err.message, true); }

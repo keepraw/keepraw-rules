@@ -125,6 +125,26 @@ def test_library_validation_and_extra_rules():
     assert parse_library(LIST).exceptions == ["cdn.example.org"]
 
 
+def test_route_only_publication_without_airport_or_nodes(client):
+    c, _, fake = client
+    assert c.get("/api/sources").json() == []
+    links = publish(c)
+    pc = links["v2rayn"]
+    assert c.get(pc["nodes"]).status_code == 503
+    assert c.get(links["loon"]["nodes"]).status_code == 503
+    assert [r["outboundTag"] for r in c.get(pc["browser.json"]).json()] == ["proxy"]
+    assert [r["outboundTag"] for r in c.get(pc["routes.json"]).json()] == ["direct"]
+    edit(c, {"rules": [{"pattern": "*.example.org", "target": "overseas"}]})
+    assert publish(c) == links
+    for path in ("browser.json", "routes.json"):
+        response = c.get(pc[path])
+        assert response.status_code == 200
+        rule = response.json()[0]
+        assert rule["domain"] == ["domain:example.org"] and rule["outboundTag"] == "proxy"
+    assert "HostWildcardCondition: *.example.org" in c.get(links["zeroomega"]["switchy.txt"]).text
+    assert not fake.subs and c.get(pc["nodes"]).status_code == 503
+
+
 def test_publication_is_explicit_tokens_are_scoped_and_reversible(client):
     c, module, _ = client
     original = get_state(c)
