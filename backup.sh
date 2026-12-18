@@ -4,6 +4,11 @@ cd "$(dirname "$0")"
 umask 077
 [[ $EUID == 0 && $PWD == /opt/keepraw-rules && -O . && ! -L backups ]] ||
   { echo '请用 root 执行 cd /opt/keepraw-rules && bash backup.sh' >&2; exit 1; }
+for path in . .env compose.yaml backup.sh backups data; do
+  if [[ $path == backups && ! -e $path ]]; then continue; fi
+  [[ ! -L $path && -O $path && -z $(find "$path" -maxdepth 0 -perm /022 -print -quit) ]] ||
+    { echo "请核实管理员路径 $path" >&2; exit 1; }
+done
 [ -f .env ] || { echo '缺少 .env 文件'; exit 1; }
 mkdir -p backups
 stamp="$(date -u +%Y%m%dT%H%M%SZ)"

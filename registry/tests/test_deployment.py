@@ -38,6 +38,8 @@ def test_compose_keeps_data_environment_and_service_policies():
     services = read_yaml("compose.yaml")["services"]
     registry = services["registry"]
     substore = services["sub-store"]
+    assert registry["user"] == "10001:10001"
+    assert substore["user"] == "10811:10811"
     assert registry["env_file"] == [".env"]
     assert registry["volumes"] == ["./data/registry:/data", "./registry/entry.py:/app/entry.py:ro"]
     assert "entry:app" in registry["command"]
@@ -111,7 +113,21 @@ def test_first_install_and_site_migration_in_temporary_directory(tmp_path):
     # the host's users, services, network or Caddy configuration.
     script.write_text("""
 id() { echo 0; }
-docker() { return 0; }
+docker() {
+  case "$*" in
+    "compose ps -aq "*) echo "$4" ;;
+    "inspect "*sub-store) echo 10811:10811 ;;
+    "inspect "*registry) echo 10001:10001 ;;
+  esac
+  return 0
+}
+stat() {
+  case "$*" in
+    "-c %u:%g data/sub-store") if [[ $mode == legacy ]]; then echo 0:0; else echo 10811:10811; fi ;;
+    "-c %u:%g data/registry") echo 10001:10001 ;;
+    *) command stat "$@" ;;
+  esac
+}
 chown() { return 0; }
 chgrp() { return 0; }
 curl() { if [[ $1 == -qs ]]; then echo 401; else cat >/dev/null; fi; }
@@ -127,6 +143,7 @@ caddy() {
 }
 mode=$1
 """ + setup)
+    script.chmod(0o700)
 
     def install(mode, answers=""):
         return subprocess.run(["bash", str(script), mode], input=answers, text=True,
@@ -139,6 +156,8 @@ mode=$1
     assert not env.exists()
     assert install("ok", "rules.example.org\n\nexample-password\nexample-password\n") == 0
     original = env.read_text()
+    assert install("legacy") != 0
+    assert env.read_text() == original
     assert "PUBLIC_BASE_URL=https://rules.example.org" in original
     assert "example-password" not in original and env.stat().st_mode & 0o777 == 0o600
     current = site.read_text()

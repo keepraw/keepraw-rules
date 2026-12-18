@@ -2,6 +2,7 @@ name: keepraw-rules
 
 services:
   sub-store:
+    user: "10811:10811"
     image: xream/sub-store:2.44.39
     restart: unless-stopped
     environment:
@@ -20,6 +21,7 @@ services:
         max-file: "3"
 
   registry:
+    user: "10001:10001"
     build: ./registry
     command: ["uvicorn", "entry:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips", "*", "--no-access-log"]
     ports:

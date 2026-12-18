@@ -16,16 +16,16 @@
 | 密钥 | `.env` 里的 `ADMIN_HASH`、`SUBSTORE_SECRET_PATH`、`SNAPSHOT_KEY`、`FINGERPRINT_KEY` 和各个 `FEED_TOKEN_*` |
 | 依赖的外部服务 | 用户添加的订阅源，启用 GFWList 后还要访问 GitHub Raw |
 
-安装、升级、备份、恢复、下线均由 root 在 `/opt/keepraw-rules` 操作。首次克隆和恢复前在 /root 操作，旧目录迁移以各组 cd 为准。只使用管理员持有的代码。Registry 用镜像 UID 10001，Sub-Store 使用镜像用户。执行 `docker compose top`、`stat -c '%u:%g %a' data/{registry,sub-store}` 并在首次刷新后核对新文件归属。UID 或挂载不匹配时停下核实，不改整棵目录。无外部 rclone 授权。
+安装、升级、备份、恢复、下线均由 root 在 `/opt/keepraw-rules` 操作。首次克隆和恢复前在 /root 操作，旧目录迁移以各组 cd 为准。只使用管理员持有的代码。Compose 指定 Registry 为 10001:10001，Sub-Store 为 10811:10811。两组数字身份须在宿主空闲，使用默认 Docker 映射。执行 `docker compose top`、`stat -c '%u:%g %a' data/{registry,sub-store}` 并在首次刷新后核对新文件归属。UID 或挂载不匹配时停下核实，不改整棵目录。无外部 rclone 授权。
 
 ## 首次部署
 
 已经部署 loon-vps-cleaner 时直接看「升级」。新安装先将域名指向这台机器。下载并审查 keepraw/ops 的 [host/bootstrap.sh](https://github.com/keepraw/ops/blob/main/host/bootstrap.sh)，以下命令都以 root 执行：
 
 ```bash
-curl -fsSLo /tmp/keepraw-ops-bootstrap.sh https://raw.githubusercontent.com/keepraw/ops/main/host/bootstrap.sh
-less /tmp/keepraw-ops-bootstrap.sh
-bash /tmp/keepraw-ops-bootstrap.sh
+curl -fsSLo /root/keepraw-ops-bootstrap.sh https://raw.githubusercontent.com/keepraw/ops/main/host/bootstrap.sh
+less /root/keepraw-ops-bootstrap.sh
+bash /root/keepraw-ops-bootstrap.sh
 git clone https://github.com/keepraw/keepraw-rules.git /opt/keepraw-rules
 cd /opt/keepraw-rules
 bash setup.sh
@@ -47,6 +47,8 @@ docker compose config --quiet
 ```
 
 ## 升级
+
+旧 Sub-Store 以 root 运行、旧 Registry 未明确主组或目录属主不匹配时，禁止直接重建。先在原版本备份并 `docker compose down`，保留原目录，在新管理员副本恢复可信归档。确认无链接、特殊文件和独立挂载，仅对停机副本执行 `chown -R 10001:10001 data/registry` 和 `chown -R 10811:10811 data/sub-store`。用 `bash setup.sh` 重建并验证登录、订阅刷新和文件归属。失败时停新服务，回到旧提交和原备份。以下涉及旧目录的步骤也须先完成身份核对。
 
 ### 已使用 keepraw-rules 部署
 

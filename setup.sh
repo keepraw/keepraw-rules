@@ -49,6 +49,30 @@ read_site_env() {
     die '必须在 .env 中设置 DOMAIN、ADMIN_USER 和 ADMIN_HASH。请补全缺失的值，然后重新运行 setup.sh。'
 }
 
+for path in . setup.sh backup.sh compose.yaml registry data backups; do
+  if [[ -e $path || -L $path ]]; then
+    [[ ! -L $path && -O $path && -z $(find "$path" -maxdepth 0 -perm /022 -print -quit) ]] ||
+      die "请核对管理员路径及权限：$path"
+  fi
+done
+# Reject unsafe build inputs, including code hidden by a restrictive clone umask.
+if [[ -d registry ]]; then
+  [[ -z $(find registry \( -type l -o ! -user "$(id -un)" -o -perm /022 \) -print -quit) ]] ||
+    die 'registry 构建文件必须由管理员独占管理。'
+  [[ -z $(find registry -type f \( -name '*.py' -o -path 'registry/static/*' \) ! -perm -004 -print -quit) ]] ||
+    die '请用 umask 022 检出源码，容器应能读取应用代码。'
+fi
+for pair in registry:10001 sub-store:10811; do
+  path=data/${pair%:*}
+  number=${pair#*:}
+  if getent passwd "$number" >/dev/null || getent group "$number" >/dev/null; then
+    die "容器 ID $number 已分配给宿主用户或组，请先核实。"
+  fi
+  if [[ -e $path ]]; then
+    [[ -d $path && $(stat -c %u:%g "$path") == "$number:$number" ]] ||
+      die "旧 $path 身份不符，按 DEPLOY.md 停机迁移，禁止原地改属主。"
+  fi
+done
 if [ -e "$ENV_FILE" ]; then
   [[ -f .env && -O .env && $(stat -c %a .env) == 600 ]] || die '请核对 .env 属主和 0600 权限。'
   read_site_env
@@ -198,9 +222,16 @@ fi
 proxy_token=$(sed -n 's/^ADMIN_PROXY_TOKEN=//p' .env)
 [[ $proxy_token =~ ^[a-f0-9]{64}$ ]] || die '请核对 .env 中唯一的 ADMIN_PROXY_TOKEN。'
 unset ADMIN_PROXY_TOKEN
-mkdir -p data/registry data/sub-store backups
-chmod 700 data/registry data/sub-store backups
-chown 10001:10001 data/registry
+mkdir -p data backups
+chmod 700 data backups
+for pair in registry:10001 sub-store:10811; do
+  path=data/${pair%:*}
+  number=${pair#*:}
+  if [[ ! -e $path ]]; then
+    mkdir -m 700 "$path"
+    chown "$number:$number" "$path"
+  fi
+done
 
 wait_for_registry() {
   local attempt
@@ -267,7 +298,18 @@ if [ -e "$OLD_SITE" ] || [ -L "$OLD_SITE" ]; then
   fi
 fi
 
+check_identity() {
+  local service=$1 expected=$2 cid
+  cid=$(docker compose ps -aq "$service")
+  if [[ -z $cid && $3 == before ]]; then return; fi
+  [[ -n $cid && $(docker inspect --format '{{.Config.User}}' "$cid") == "$expected" ]] ||
+    die "$service 容器身份不符，请先核对旧部署。"
+}
+check_identity registry 10001:10001 before
+check_identity sub-store 10811:10811 before
 docker compose up -d --build
+check_identity registry 10001:10001 after
+check_identity sub-store 10811:10811 after
 wait_for_registry || die 'Registry 未就绪：http://127.0.0.1:8110/api/status。'
 
 site_stage="$(mktemp -d "${SITE_FILE%/*}/.keepraw-rules.XXXXXX")"
