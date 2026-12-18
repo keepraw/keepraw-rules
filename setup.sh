@@ -15,7 +15,11 @@ package_installed() {
     dpkg-query -W -f='${Status}' "$1" 2>/dev/null | grep -q 'install ok installed'
 }
 
-[ "$(id -u)" -eq 0 ] || die '请用 root 运行：sudo bash setup.sh'
+[ "$(id -u)" -eq 0 ] || die '请用 root 执行 cd /opt/keepraw-rules && bash setup.sh'
+[[ $INSTALL_DIR == /opt/keepraw-rules && -O . && ! -L .env && ! -L data && ! -L data/registry && ! -L data/sub-store && ! -L backups ]] ||
+  die '请核对安装目录、属主和链接。'
+[[ $(sed '/^[[:space:]]*#/d; /^[[:space:]]*$/d' /etc/caddy/Caddyfile) == 'import sites/*.caddy' ]] ||
+  die '请先按 ops 准备宿主 Caddy。'
 systemctl is-active --quiet caddy.service || die 'caddy.service 未运行。请先运行 keepraw/ops 中的 host/bootstrap.sh。'
 
 read_site_env() {
@@ -46,10 +50,11 @@ read_site_env() {
 }
 
 if [ -e "$ENV_FILE" ]; then
+  [[ -f .env && -O .env && $(stat -c %a .env) == 600 ]] || die '请核对 .env 属主和 0600 权限。'
   read_site_env
   [[ "$domain" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*\.[A-Za-z]{2,}$ && "${base_url%/}" == "https://$domain" ]] ||
     die '请在 .env 中核对 DOMAIN 和 PUBLIC_BASE_URL，两者必须使用同一域名。'
-elif [ -e "$OLD_SITE" ]; then
+elif [[ -e $OLD_SITE || -e $SITE_FILE || -e data ]]; then
   die '检测到旧站点，请按 DEPLOY.md 的升级步骤先迁移原有 .env 和数据。'
 fi
 
@@ -187,6 +192,12 @@ ENV
   chmod 600 "$ENV_FILE"
 fi
 
+if ! grep -q '^ADMIN_PROXY_TOKEN=' .env; then
+  printf '\nADMIN_PROXY_TOKEN=%s\n' "$(python3 -c 'import secrets; print(secrets.token_hex(32))')" >>.env
+fi
+proxy_token=$(sed -n 's/^ADMIN_PROXY_TOKEN=//p' .env)
+[[ $proxy_token =~ ^[a-f0-9]{64}$ ]] || die '请核对 .env 中唯一的 ADMIN_PROXY_TOKEN。'
+unset ADMIN_PROXY_TOKEN
 mkdir -p data/registry data/sub-store backups
 chmod 700 data/registry data/sub-store backups
 chown 10001:10001 data/registry
@@ -194,7 +205,9 @@ chown 10001:10001 data/registry
 wait_for_registry() {
   local attempt
   for ((attempt = 0; attempt < 30; attempt++)); do
-    if curl --fail --silent --max-time 2 --output /dev/null http://127.0.0.1:8110/api/status; then
+    local url=http://127.0.0.1:8110/api/status
+    if [[ $(curl -qs --noproxy '*' --max-time 2 -o /dev/null -w '%{http_code}' "$url") == 401 ]] &&
+      printf 'X-Keepraw-Admin: %s\n' "$proxy_token" | curl -qfs --noproxy '*' -H @- --max-time 2 -o /dev/null "$url"; then
       return 0
     fi
     sleep 1
@@ -223,7 +236,10 @@ $domain {
     header X-Content-Type-Options "nosniff"
     header Referrer-Policy "no-referrer"
     header X-Frame-Options "DENY"
-    reverse_proxy 127.0.0.1:8110
+    reverse_proxy 127.0.0.1:8110 {
+      header_up -Authorization
+      header_up X-Keepraw-Admin $proxy_token
+    }
   }
 
   handle {
@@ -233,11 +249,22 @@ $domain {
 CADDY
 }
 
+# Recognize the pre-authentication template without trusting a filename alone.
+original_site() {
+  render_caddy_site | sed '/^    reverse_proxy .* {$/,/^    }$/c\    reverse_proxy 127.0.0.1:8110'
+}
+if [[ -e $SITE_FILE || -L $SITE_FILE ]]; then
+  if [[ ! -f $SITE_FILE || -L $SITE_FILE ]] ||
+    ! { cmp -s "$SITE_FILE" <(render_caddy_site) || cmp -s "$SITE_FILE" <(original_site); }; then
+    die '现有站点与原配置不符。请先核对归属，变更域名时按 DEPLOY.md 操作。'
+  fi
+fi
 if [ -e "$OLD_SITE" ] || [ -L "$OLD_SITE" ]; then
   # Only replace a single, unmodified site from the previous installer.
-  [[ ! -e "$SITE_FILE" && ! -L "$SITE_FILE" && -f "$OLD_SITE" && ! -L "$OLD_SITE" ]] &&
-    cmp -s "$OLD_SITE" <(render_caddy_site | sed 's|/loon/\* /s/\*|/loon/*|;s|^    basicauth {|    basic_auth {|') ||
+  if ! [[ ! -e "$SITE_FILE" && ! -L "$SITE_FILE" && -f "$OLD_SITE" && ! -L "$OLD_SITE" ]] ||
+    ! cmp -s "$OLD_SITE" <(original_site | sed 's|/loon/\* /s/\*|/loon/*|;s|^    basicauth {|    basic_auth {|'); then
     die '旧站点与原安装脚本生成的内容不符，请按 DEPLOY.md 核对站点配置及 .env。'
+  fi
 fi
 
 docker compose up -d --build

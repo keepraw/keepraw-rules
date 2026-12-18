@@ -39,7 +39,8 @@ def test_compose_keeps_data_environment_and_service_policies():
     registry = services["registry"]
     substore = services["sub-store"]
     assert registry["env_file"] == [".env"]
-    assert registry["volumes"] == ["./data/registry:/data"]
+    assert registry["volumes"] == ["./data/registry:/data", "./registry/entry.py:/app/entry.py:ro"]
+    assert "entry:app" in registry["command"]
     assert substore["volumes"] == ["./data/sub-store:/opt/app/data"]
     assert registry["environment"]["SUBSTORE_API"] == (
         "http://sub-store:3000${SUBSTORE_SECRET_PATH}"
@@ -68,7 +69,7 @@ def test_old_deployment_files_and_example_variables_are_removed():
         if line.strip() and not line.lstrip().startswith("#") and "=" in line
     }
     assert variables == {
-        "DOMAIN", "PUBLIC_BASE_URL", "ADMIN_USER", "ADMIN_HASH",
+        "DOMAIN", "PUBLIC_BASE_URL", "ADMIN_USER", "ADMIN_HASH", "ADMIN_PROXY_TOKEN",
         "SUBSTORE_SECRET_PATH", "SNAPSHOT_KEY", "FINGERPRINT_KEY",
         "FEED_TOKEN_HK", "FEED_TOKEN_US", "FEED_TOKEN_JP", "FEED_TOKEN_OVERSEAS", "TZ",
     }
@@ -104,6 +105,8 @@ def test_first_install_and_site_migration_in_temporary_directory(tmp_path):
     sites.mkdir()
     script = tmp_path / "setup.sh"
     setup = (ROOT / "setup.sh").read_text().replace("/etc/caddy/", f"{tmp_path}/")
+    setup = setup.replace("/opt/keepraw-rules", str(tmp_path))
+    (tmp_path / "Caddyfile").write_text("import sites/*.caddy\n")
     # Exercise real environment generation and file moves without touching
     # the host's users, services, network or Caddy configuration.
     script.write_text("""
@@ -111,7 +114,7 @@ id() { echo 0; }
 docker() { return 0; }
 chown() { return 0; }
 chgrp() { return 0; }
-curl() { return 0; }
+curl() { if [[ $1 == -qs ]]; then echo 401; else cat >/dev/null; fi; }
 systemctl() { [[ $1 != reload || $mode != fail ]]; }
 caddy() {
   case $1 in
@@ -142,7 +145,12 @@ mode=$1
     assert "@feed path /loon/* /s/*" in current
     assert "@admin path /manager /manager/* /api/* /static/*" in current
     assert "basic_auth {" in current
-    legacy = current.replace("/loon/* /s/*", "/loon/*")
+    import re
+    assert "header_up X-Keepraw-Admin " in current
+    previous = re.sub(r"    reverse_proxy [^\n]+ \{.*?\n    }", "    reverse_proxy 127.0.0.1:8110", current, flags=re.S)
+    site.write_text(previous)
+    assert install("ok") == 0 and site.read_text() == current
+    legacy = previous.replace("/loon/* /s/*", "/loon/*")
     site.unlink()
     old.write_text(legacy + "# custom\n")
     assert install("ok") != 0 and not site.exists()
@@ -160,11 +168,12 @@ mode=$1
 
 def test_backup_stops_services_and_archives_only_environment_and_data():
     backup = (ROOT / "backup.sh").read_text(encoding="utf-8")
-    tar_lines = [line for line in backup.splitlines() if line.lstrip().startswith("tar ")]
+    tar_lines = [line for line in backup.splitlines() if line.lstrip().startswith('tar ') and '-czf' in line]
     assert len(tar_lines) == 1
     assert tar_lines[0].endswith(' .env data/registry data/sub-store')
     assert 'docker compose stop registry sub-store' in backup
-    assert 'docker compose start sub-store registry' in backup
+    assert 'docker compose ps --status running --services' in backup
+    assert 'docker compose start "${services[@]}"' in backup
     assert 'trap restore EXIT' in backup
     assert 'chmod 600 "$archive"' in backup
     for obsolete in ("compose.override.yaml", "proxy-snippets", "caddy-sites"):
@@ -221,3 +230,29 @@ def test_node_list_uses_batched_dom_and_skips_offscreen_paint():
     assert "let nodesLoading = false" in js
     assert '$(\"page-next\").disabled = true' in js
     assert ".node-item{content-visibility:auto" in css
+
+def test_proxy_boundary(monkeypatch):
+    import runpy
+    import secrets
+    import sys
+    from types import SimpleNamespace
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    app = FastAPI()
+
+    @app.get("/{path:path}")
+    def endpoint(path):
+        return path
+
+    token = secrets.token_hex(32)
+    monkeypatch.setenv("ADMIN_PROXY_TOKEN", token)
+    monkeypatch.setitem(sys.modules, "app", SimpleNamespace(app=app))
+    runpy.run_path(str(ROOT / "registry/entry.py"))
+    with TestClient(app) as client:
+        assert client.get("/api/feeds").status_code == 401
+        assert client.post("/api/sync", headers={"X-Keepraw-Admin": "wrong"}).status_code == 401
+        assert client.get("/manager/", headers={"X-Keepraw-Admin": token}).status_code == 200
+        assert client.get("/loon/a/b").status_code == 200
+        assert client.get("/s/a/b/c").status_code == 200

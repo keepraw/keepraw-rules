@@ -16,6 +16,8 @@
 | 密钥 | `.env` 里的 `ADMIN_HASH`、`SUBSTORE_SECRET_PATH`、`SNAPSHOT_KEY`、`FINGERPRINT_KEY` 和各个 `FEED_TOKEN_*` |
 | 依赖的外部服务 | 用户添加的订阅源，启用 GFWList 后还要访问 GitHub Raw |
 
+安装、升级、备份、恢复、下线均由 root 在 `/opt/keepraw-rules` 操作。首次克隆和恢复前在 /root 操作，旧目录迁移以各组 cd 为准。只使用管理员持有的代码。Registry 用镜像 UID 10001，Sub-Store 使用镜像用户。执行 `docker compose top`、`stat -c '%u:%g %a' data/{registry,sub-store}` 并在首次刷新后核对新文件归属。UID 或挂载不匹配时停下核实，不改整棵目录。无外部 rclone 授权。
+
 ## 首次部署
 
 已经部署 loon-vps-cleaner 时直接看「升级」。新安装先将域名指向这台机器。下载并审查 keepraw/ops 的 [host/bootstrap.sh](https://github.com/keepraw/ops/blob/main/host/bootstrap.sh)，以下命令都以 root 执行：
@@ -27,10 +29,12 @@ bash /tmp/keepraw-ops-bootstrap.sh
 git clone https://github.com/keepraw/keepraw-rules.git /opt/keepraw-rules
 cd /opt/keepraw-rules
 bash setup.sh
-curl -fsS http://127.0.0.1:8110/api/status
+curl -qs --noproxy '*' -o /dev/null -w '%{http_code}' http://127.0.0.1:8110/api/status
 ```
 
-首次运行时按提示输入域名（不带协议或路径）、管理员用户名和至少 10 位的密码。脚本生成权限为 600 的 `.env`。保留 `DOMAIN` 和 `PUBLIC_BASE_URL` 的对应关系，后者是带 https 前缀的完整地址。更换域名时同时调整这两个字段，重新执行 `bash setup.sh` 并在客户端更换链接。
+首次运行时按提示输入域名（不带协议或路径）、管理员用户名和至少 10 位的密码。脚本生成权限为 600 的 `.env`。保留 `DOMAIN` 和 `PUBLIC_BASE_URL` 的对应关系，后者是带 https 前缀的完整地址。更换域名前先核对原站点归属并将其移出导入目录，保留原参数供失败时重新生成，调整两个字段并重新执行 `bash setup.sh` 并在客户端更换链接。
+
+上述直连检查及下文同类检查都应返回 **401**。部署入口 `entry:app` 对非订阅路径核对 `ADMIN_PROXY_TOKEN`。首次安装或升级缺少该字段时，setup 自动生成并写入 .env。仅在管理认证后由 Caddy 覆盖转发头。限制 Caddy 管理接口、站点文件和 Docker 的访问，禁止输出完整配置或请求头。不要单独运行旧版镜像入口。中断后保留配置，核对站点归属后重跑 setup。站点内容与预期不一致时先人工审查。
 
 打开 `https://<域名>/manager/`，确认需要管理员登录。管理页面、静态资源和 `/api/*` 由宿主机 Caddy 执行 Basic Auth。原有 `/loon/*` 和新 `/s/*` 由 Registry 检查订阅令牌。禁止将 Registry 或 Sub-Store 直接暴露到公网。站点配置由安装脚本生成，校验后重载。
 
@@ -51,8 +55,10 @@ cd /opt/keepraw-rules
 bash backup.sh
 git pull --ff-only
 bash setup.sh
-curl -fsS http://127.0.0.1:8110/api/status
+curl -qs --noproxy '*' -o /dev/null -w '%{http_code}' http://127.0.0.1:8110/api/status
 ```
+
+升级前记录 `git rev-parse HEAD` 和镜像 ID。新版启动和站点切换之间管理入口会短暂不可用。失败时保留副本并停写，在隔离主机按恢复流程使用原提交、原配置及数据。旧版缺少回环保护，须限制本机访问。
 
 ### 从宿主机 Caddy 版 loon-vps-cleaner 迁移
 
@@ -71,7 +77,7 @@ cp -a /opt/loon-vps-cleaner/data ./data
 sed -i '/^COMPOSE_PROJECT_NAME=/d' .env
 docker compose config --quiet
 bash setup.sh
-curl -fsS http://127.0.0.1:8110/api/status
+curl -qs --noproxy '*' -o /dev/null -w '%{http_code}' http://127.0.0.1:8110/api/status
 ```
 
 旧服务停止后才复制数据。脚本沿用原管理员密码哈希、订阅令牌和加密密钥。只有旧站点与原安装脚本生成的内容一致时才迁移。发现自定义内容时会停止，避免覆盖其他配置。切换后只保留 `/etc/caddy/sites/keepraw-rules.caddy`。验证或重载失败会恢复原站点文件。不要同时启动两个项目。
@@ -118,11 +124,11 @@ curl -fsS http://127.0.0.1:8110/api/status
 
    如果已在 `umask 077` 下克隆，容器内的 UID 10001 会读不到 `/app/app.py`。在 `/opt/keepraw-rules` 依次执行 `umask 022` 和 `chmod -R a+rX registry`，再执行第 4 步重建镜像。
 
-4. 执行 `bash setup.sh`，再执行 `curl -fsS http://127.0.0.1:8110/api/status`。用原管理员账号登录管理页面，确认已有数据和订阅仍在，再确认其他站点的访问正常。
+4. 执行 `bash setup.sh`，再执行 `curl -qs --noproxy '*' -o /dev/null -w '%{http_code}' http://127.0.0.1:8110/api/status`。用原管理员账号登录管理页面，确认已有数据和订阅仍在，再确认其他站点的访问正常。
 
 ## 备份
 
-在项目目录执行 `bash backup.sh`。脚本会短暂停止 Registry 和 Sub-Store，只把 `.env`、`data/registry` 和 `data/sub-store` 打包到 `backups/keepraw-rules-<UTC 时间>.tar.gz`。备份含凭据；不要提交或公开。每次升级前备份一次，并把副本保存在受访问控制的异机存储。
+在项目目录执行 `bash backup.sh`。脚本会短暂停止 Registry 和 Sub-Store，只把 `.env`、`data/registry` 和 `data/sub-store` 打包到 `backups/keepraw-rules-<UTC 时间>.tar.gz`。备份含凭据；不要提交或公开。每天和升级前各备份一次。backups 必须位于仅管理员可读的加密存储，另外加密异机保存，解密凭据分开保管。定期在隔离机试恢复并核对订阅。
 
 用 `tar -tzf backups/keepraw-rules-<UTC 时间>.tar.gz` 检查压缩包能读取且包含三项内容；要确认可以恢复，按下一节在测试机器上还原，并在切换 DNS 前检查服务。
 
@@ -130,10 +136,10 @@ curl -fsS http://127.0.0.1:8110/api/status
 
 1. 在新机器执行 keepraw/ops 的 `host/bootstrap.sh`。
 2. 克隆仓库：`git clone https://github.com/keepraw/keepraw-rules.git /opt/keepraw-rules`。
-3. 在 `/opt/keepraw-rules` 解包备份，将 `.env`、`data/registry` 和 `data/sub-store` 放回原位。
-4. 在 `/opt/keepraw-rules` 执行 `docker compose up -d`。
-5. 执行 `bash setup.sh`，用恢复的 `.env` 重新生成 `/etc/caddy/sites/keepraw-rules.caddy` 并重新加载 Caddy。
-6. 把域名的 DNS 指向新机器。
+3. 在 `/opt/keepraw-rules` 对已解密的可信副本执行 `tar -xzkf "$archive" && chmod 600 .env`（archive 设为备份绝对路径），将 `.env`、`data/registry` 和 `data/sub-store` 放回原位。
+4. 检出备份记录的提交，核对数据属主后执行 `bash setup.sh` 构建、启动并检查鉴权。
+5. 上一步脚本自动用恢复的 `.env` 重新生成 `/etc/caddy/sites/keepraw-rules.caddy` 并重新加载 Caddy。
+6. 把 DNS 指向新机器，验证 HTTPS 管理登录、订阅和刷新写入。
 
 ## 下线
 
@@ -141,8 +147,7 @@ curl -fsS http://127.0.0.1:8110/api/status
 cd /opt/keepraw-rules
 docker compose down
 rm /etc/caddy/sites/keepraw-rules.caddy
-caddy validate --config /etc/caddy/Caddyfile
-systemctl reload caddy
+caddy validate --config /etc/caddy/Caddyfile && systemctl reload caddy
 ```
 
 删除该站点的 DNS 记录，并通知 keepraw/ops 登记表维护者释放端口段。保留需要归档的备份和数据。
