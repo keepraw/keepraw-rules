@@ -74,7 +74,6 @@ Registry 使用 Python、FastAPI、Uvicorn 和 SQLite。管理界面用 HTML、C
 | `registry/tests/` | API、核心规则和部署检查 |
 | `compose.yaml`、`setup.sh`、`backup.sh` | 部署、配置和备份脚本 |
 | `DEPLOY.md` | 部署与旧机器迁移说明 |
-| `loon-four-groups.example.conf` | Loon 配置示例 |
 
 ### 命令
 
