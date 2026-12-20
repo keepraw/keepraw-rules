@@ -14,30 +14,21 @@ Keepraw Rules 是自托管的分流规则和节点订阅管理服务。你在网
 
 Sub-Store 负责获取和转换机场节点。Registry 使用 FastAPI 和 SQLite 管理节点身份、地区、排除记录和发布版本。服务支持多机场、定时刷新、批量排除和恢复。机场改名或更新节点时，个人分流规则独立保留。
 
-## 本地运行
+## 安装
 
-在可信的本机环境中用 Python 3.12 运行。复制 `.env.example` 为 `.env`，替换全部占位符。使用独立的 Fernet 密钥和随机令牌，切勿复制生产数据。完整安装步骤见 [DEPLOY.md](DEPLOY.md)。
-
-```bash
-docker compose config --quiet
-docker compose up -d --build
-curl -fsS http://127.0.0.1:8110/api/status
-```
-
-本机 Registry 只监听回环端口。管理后台依赖宿主机 Caddy 认证，日常使用请通过配置的 HTTPS 域名访问。
-
-## 测试
+在准备好的 Debian 或 Ubuntu 服务器上执行下面的命令。命令会把当前版本下载到 `/opt/keepraw-rules`，随后启动安装向导。安装脚本会检查或安装 Docker，并配置宿主机 Caddy。请先将域名解析到服务器，再使用 root 权限执行。
 
 ```bash
-python -m pip install -r registry/requirements.txt pytest pyyaml
-python -m pytest -q registry/tests
-bash -n setup.sh
-bash -n backup.sh
-python -m compileall -q registry
-node --check registry/static/app.js
-node --check registry/static/routing.js
-docker compose config --quiet
+curl -fsSL https://github.com/keepraw/keepraw-rules/archive/refs/heads/main.tar.gz \
+  | sudo tar -xz -C /opt \
+  && sudo mv /opt/keepraw-rules-main /opt/keepraw-rules \
+  && cd /opt/keepraw-rules \
+  && sudo bash setup.sh
 ```
+
+安装过程中按提示输入域名、管理员用户名和管理员密码。脚本会生成 `.env`，并在 `/etc/caddy/sites/keepraw-rules.caddy` 写入站点配置。管理页面地址是 `https://你的域名/manager/`。完整部署、升级、备份和恢复说明见 [DEPLOY.md](DEPLOY.md)。
+
+再次安装前请先备份现有数据，不要覆盖正在使用的 `/opt/keepraw-rules`。
 
 ## 配置
 
