@@ -632,7 +632,7 @@ def list_nodes(q: str = "", status_filter: str = "", source_id: str = "", page: 
              CASE WHEN g.fingerprint IS NULL THEN 0 ELSE 1 END AS global_excluded
             FROM nodes n JOIN sources s ON s.id=n.source_id
             LEFT JOIN global_exclusions g ON g.fingerprint=n.fingerprint
-        """ + where + " ORDER BY s.created_at,n.first_seen LIMIT ? OFFSET ?",
+        """ + where + " ORDER BY s.created_at,n.first_seen,n.rowid LIMIT ? OFFSET ?",
             [*args, page_size, (page - 1) * page_size]).fetchall()
         rules = [dict(r) for r in db.execute("SELECT * FROM rules WHERE enabled=1")]
     result = []
@@ -721,22 +721,26 @@ class BatchNodeAction(BaseModel):
 async def edit_nodes_batch(data: BatchNodeAction):
     if data.status not in {"auto", "keep", "exclude"}:
         raise HTTPException(400, "Invalid status")
-    updated = 0
-    with connect() as db:
-        for item in data.nodes:
-            src, fp = item.get("source_id", ""), item.get("fingerprint", "")
-            if not re.fullmatch(r"[a-f0-9]{16}", src) or not re.fullmatch(r"[a-f0-9]{64}", fp):
-                raise HTTPException(400, "Invalid source/node identifier")
-            cursor = db.execute(
-                "UPDATE nodes SET status=?,review_reason=NULL WHERE source_id=? AND fingerprint=?",
-                (data.status, src, fp),
-            )
-            updated += cursor.rowcount
-    try:
-        result = await publish_cached()
-    except Exception as exc:
-        raise HTTPException(502, "Batch changes saved, publishing failed") from exc
-    return {"updated": updated, "publish": result}
+    if SYNC_LOCK.locked():
+        raise HTTPException(409, "A refresh/publish task is already running")
+    targets = {(item.get("source_id", ""), item.get("fingerprint", "")) for item in data.nodes}
+    async with SYNC_LOCK:
+        with connect() as db:
+            for src, fp in targets:
+                if not re.fullmatch(r"[a-f0-9]{16}", src) or not re.fullmatch(r"[a-f0-9]{64}", fp):
+                    raise HTTPException(400, "Invalid source/node identifier")
+                cursor = db.execute(
+                    "UPDATE nodes SET status=?,review_reason=NULL "
+                    "WHERE source_id=? AND fingerprint=? AND active=1",
+                    (data.status, src, fp),
+                )
+                if cursor.rowcount != 1:
+                    raise HTTPException(409, "Node selection is stale")
+        try:
+            result = await publish_cached_locked()
+        except Exception as exc:
+            raise HTTPException(502, "Batch changes saved, publishing failed") from exc
+    return {"updated": len(targets), "publish": result}
 
 
 @app.middleware("http")

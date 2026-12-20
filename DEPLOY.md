@@ -41,7 +41,7 @@ curl -qs --noproxy '*' -o /dev/null -w '%{http_code}' http://127.0.0.1:8110/api/
 
 上述直连检查及下文同类检查都应返回 **401**。部署入口 `entry:app` 对非订阅路径核对 `ADMIN_PROXY_TOKEN`。首次安装或升级缺少该字段时，setup 自动生成并写入 .env。仅在管理认证后由 Caddy 覆盖转发头。限制 Caddy 管理接口、站点文件和 Docker 的访问，禁止输出完整配置或请求头。不要单独运行旧版镜像入口。中断后保留配置，核对站点归属后重跑 setup。站点内容与预期不一致时先人工审查。
 
-打开 `https://<域名>/manager/`，确认需要管理员登录。管理页面、静态资源和 `/api/*` 由宿主机 Caddy 执行 Basic Auth。原有 `/loon/*` 和新 `/s/*` 由 Registry 检查订阅令牌。禁止将 Registry 或 Sub-Store 直接暴露到公网。站点配置由安装脚本生成，校验后重载。
+打开 `https://<域名>/manager/`，确认需要管理员登录。管理页面显示网页登录表单，提交登录时由宿主机 Caddy 校验管理员账号和密码，登录成功后由 Registry 发放短期会话。原有 `/loon/*` 和新 `/s/*` 由 Registry 检查订阅令牌。禁止将 Registry 或 Sub-Store 直接暴露到公网。站点配置由安装脚本生成，校验后重载。
 
 日常检查在 `/opt/keepraw-rules` 内执行。Registry 的 8000 端口仅映射到本机 8110。Sub-Store 的 3000 端口仅在 Compose 默认网络中可见。
 
@@ -64,6 +64,45 @@ git pull --ff-only
 bash setup.sh
 curl -qs --noproxy '*' -o /dev/null -w '%{http_code}' http://127.0.0.1:8110/api/status
 ```
+
+### 使用源码包安装的部署
+
+源码包安装没有 Git 历史，升级时准备新目录，保留旧目录和数据作为回滚副本。以下命令会短暂停止服务，确认旧目录中没有未备份的修改后再执行：
+
+```bash
+cd /opt/keepraw-rules
+bash backup.sh
+docker compose down
+install -m 600 /etc/caddy/sites/keepraw-rules.caddy /root/keepraw-rules-site.previous.caddy
+cd /opt
+mv keepraw-rules keepraw-rules.previous
+umask 022
+mkdir keepraw-rules
+cd keepraw-rules
+curl -fsSL https://github.com/keepraw/keepraw-rules/archive/refs/heads/main.tar.gz \
+  | tar -xz --strip-components=1 --no-same-owner --no-same-permissions
+cp -p /opt/keepraw-rules.previous/.env .env
+cp -a /opt/keepraw-rules.previous/data data
+bash setup.sh
+curl -qs --noproxy '*' -o /dev/null -w '%{http_code}' http://127.0.0.1:8110/api/status
+```
+
+打开管理页，使用原账号登录，检查节点、规则、订阅和刷新写入。确认无误后再删除旧目录。升级失败时不要删除旧目录，先停止新服务，再把新目录改名，将旧目录改回原名，恢复站点文件后重载 Caddy：
+
+```bash
+cd /opt/keepraw-rules
+docker compose down
+cd /opt
+mv keepraw-rules keepraw-rules.failed
+mv keepraw-rules.previous keepraw-rules
+install -m 640 /root/keepraw-rules-site.previous.caddy /etc/caddy/sites/keepraw-rules.caddy
+caddy validate --config /etc/caddy/Caddyfile
+systemctl reload caddy
+cd /opt/keepraw-rules
+bash setup.sh
+```
+
+回滚仍使用迁移前的 `.env` 和 `data/`。`/root/keepraw-rules-site.previous.caddy` 含站点认证配置，只在完成升级验证后按需删除。
 
 升级前记录 `git rev-parse HEAD` 和镜像 ID。新版启动和站点切换之间管理入口会短暂不可用。失败时保留副本并停写，在隔离主机按恢复流程使用原提交、原配置及数据。旧版缺少回环保护，须限制本机访问。
 

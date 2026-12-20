@@ -1,0 +1,29 @@
+body.kr-ui {
+  min-height: 100vh;
+  min-height: 100svh;
+  display: grid;
+  place-items: center;
+  padding: var(--kr-space-5);
+}
+main { width: min(100%, 24rem); min-width: 0; }
+.brand {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: var(--kr-space-3);
+  font: 500 var(--kr-type-section-heading) var(--kr-font-ui);
+  margin-bottom: var(--kr-space-6);
+}
+.brand span { border-left: 1px solid var(--kr-color-control-border); padding-left: var(--kr-space-3); }
+.dark-logo, [data-theme="dark"] .light-logo { display: none; }
+[data-theme="dark"] .dark-logo { display: block; }
+#login {
+  display: grid;
+  gap: var(--kr-space-5);
+  padding: clamp(20px, 6vw, 32px);
+  border: 1px solid var(--kr-color-border);
+  border-radius: var(--kr-radius-md);
+  background: var(--kr-color-surface-elevated);
+}
+#login input, #login button { min-height: 44px; font-size: 1rem; }
+#login button { margin-top: var(--kr-space-1); }

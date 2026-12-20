@@ -252,6 +252,8 @@ wait_for_registry() {
   for ((attempt = 0; attempt < 30; attempt++)); do
     local url=http://127.0.0.1:8110/api/status
     if [[ $(curl -qs --noproxy '*' --max-time 2 -o /dev/null -w '%{http_code}' "$url") == 401 ]] &&
+      [[ $(printf 'X-Keepraw-Admin: web-%s\n' "$proxy_token" | curl -qs --noproxy '*' -H @- --max-time 2 -o /dev/null -w '%{http_code}' "$url") == 401 ]] &&
+      printf 'X-Keepraw-Admin: web-%s\n' "$proxy_token" | curl -qfs --noproxy '*' -H @- --max-time 2 -o /dev/null http://127.0.0.1:8110/manager/ &&
       printf 'X-Keepraw-Admin: %s\n' "$proxy_token" | curl -qfs --noproxy '*' -H @- --max-time 2 -o /dev/null "$url"; then
       return 0
     fi
@@ -261,6 +263,63 @@ wait_for_registry() {
 }
 
 render_caddy_site() {
+  local auth=basic_auth
+  if [[ "$(caddy version)" =~ ^v?2\.[0-7]\. ]]; then auth=basicauth; fi
+  cat <<CADDY
+$domain {
+  encode zstd gzip
+  header X-Content-Type-Options "nosniff"
+  header Referrer-Policy "same-origin"
+  header X-Frame-Options "DENY"
+
+  @feed path /loon/* /s/*
+  handle @feed {
+    header Cache-Control "private, no-store"
+    reverse_proxy 127.0.0.1:8110 {
+      header_up -Cookie
+      header_up -Authorization
+      header_up -X-Keepraw-Admin
+    }
+  }
+
+  @signin {
+    method POST
+    path /manager/session
+  }
+  handle @signin {
+    $auth {
+      $admin_name $admin_hash
+    }
+    reverse_proxy 127.0.0.1:8110 {
+      header_up -Authorization
+      header_up X-Keepraw-Admin login-$proxy_token
+    }
+  }
+
+  @admin path /manager /manager/* /api/* /static/*
+  handle @admin {
+    header Cache-Control "private, no-store"
+    reverse_proxy 127.0.0.1:8110 {
+      header_up -Authorization
+      header_up X-Keepraw-Admin web-$proxy_token
+    }
+  }
+
+  handle {
+    respond "Not found" 404
+  }
+
+  handle_errors {
+    header -WWW-Authenticate
+    header Cache-Control "private, no-store"
+    respond "{err.status_text}" {err.status_code}
+  }
+}
+CADDY
+}
+
+# Keep the previous installer output for exact comparisons during upgrades.
+basic_site() {
   local auth=basic_auth
   if [[ "$(caddy version)" =~ ^v?2\.[0-7]\. ]]; then auth=basicauth; fi
   cat <<CADDY
@@ -300,7 +359,8 @@ original_site() {
 }
 if [[ -e $SITE_FILE || -L $SITE_FILE ]]; then
   if [[ ! -f $SITE_FILE || -L $SITE_FILE ]] ||
-    ! { cmp -s "$SITE_FILE" <(render_caddy_site) || cmp -s "$SITE_FILE" <(original_site); }; then
+    ! { cmp -s "$SITE_FILE" <(render_caddy_site) ||
+        cmp -s "$SITE_FILE" <(basic_site) || cmp -s "$SITE_FILE" <(original_site); }; then
     die '现有站点与原配置不符。请先核对归属，变更域名时按 DEPLOY.md 操作。'
   fi
 fi

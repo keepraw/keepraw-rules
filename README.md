@@ -30,7 +30,7 @@ Sub-Store 负责获取和转换节点。Registry 使用 FastAPI 和 SQLite 管�
 )
 ```
 
-安装过程中按提示输入域名、管理员用户名和管理员密码。脚本会生成 `.env`，并在 `/etc/caddy/sites/keepraw-rules.caddy` 写入站点配置。管理页面地址是 `https://你的域名/manager/`。完整部署、升级、备份和恢复说明见 [DEPLOY.md](DEPLOY.md)。
+安装过程中按提示输入域名、管理员用户名和管理员密码。脚本会生成 `.env`，并在 `/etc/caddy/sites/keepraw-rules.caddy` 写入站点配置。管理页面地址是 `https://你的域名/manager/`。登录页是网页表单，Bitwarden 可以直接识别用户名和密码字段。完整部署、升级、备份和恢复说明见 [DEPLOY.md](DEPLOY.md)。
 
 再次安装前请先备份现有数据，不要覆盖正在使用的 `/opt/keepraw-rules`。
 

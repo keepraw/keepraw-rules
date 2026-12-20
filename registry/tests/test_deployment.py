@@ -100,6 +100,9 @@ def test_setup_checks_registry_and_validates_host_config_before_reloading():
     assert "/etc/caddy/sites/keepraw-rules.caddy" in setup
     assert "reverse_proxy 127.0.0.1:8110" in setup
     assert "basic_auth" in setup
+    assert "path /manager/session" in setup
+    assert "X-Keepraw-Admin login-" in setup
+    assert "X-Keepraw-Admin web-" in setup
 
 
 def test_first_install_and_site_migration_in_temporary_directory(tmp_path):
@@ -285,6 +288,10 @@ def test_node_list_uses_batched_dom_and_skips_offscreen_paint():
     assert "let nodesLoading = false" in js
     assert '$(\"page-next\").disabled = true' in js
     assert ".node-item{content-visibility:auto" in css
+    html = (ROOT / "registry/static/index.html").read_text(encoding="utf-8")
+    assert 'id="select-node-page"' in html
+    assert 'id="batch-exclude"' in html
+    assert "selected = new Set()" in js
 
 def test_proxy_boundary(monkeypatch):
     import runpy
@@ -303,11 +310,23 @@ def test_proxy_boundary(monkeypatch):
 
     token = secrets.token_hex(32)
     monkeypatch.setenv("ADMIN_PROXY_TOKEN", token)
+    monkeypatch.setenv("PUBLIC_BASE_URL", "https://rules.example.test")
     monkeypatch.setitem(sys.modules, "app", SimpleNamespace(app=app))
-    runpy.run_path(str(ROOT / "registry/entry.py"))
+    namespace = runpy.run_path(str(ROOT / "registry/entry.py"))
     with TestClient(app) as client:
         assert client.get("/api/feeds").status_code == 401
         assert client.post("/api/sync", headers={"X-Keepraw-Admin": "wrong"}).status_code == 401
-        assert client.get("/manager/", headers={"X-Keepraw-Admin": token}).status_code == 200
+        login = client.get("/manager/", headers={"X-Keepraw-Admin": "web-" + token})
+        assert login.status_code == 200 and 'autocomplete="username"' in login.text
+        assert client.get("/static/login.js", headers={"X-Keepraw-Admin": "web-" + token}).status_code == 200
+        assert client.get("/manager/", headers={"X-Keepraw-Admin": "web-" + token}).status_code == 200
+        assert client.post("/manager/session", headers={"X-Keepraw-Admin": "login-" + token, "Origin": "https://rules.example.test"}).status_code == 204
+        session = client.cookies.get("__Host-keepraw-session")
+        assert session
+        assert client.get("/api/status", headers={"X-Keepraw-Admin": "web-" + token}).status_code == 401
+        cookies = {"__Host-keepraw-session": session}
+        assert client.get("/api/status", headers={"X-Keepraw-Admin": "web-" + token}, cookies=cookies).status_code == 200
+        assert client.post("/manager/logout", headers={"X-Keepraw-Admin": "web-" + token, "Origin": "https://rules.example.test"}, cookies=cookies, follow_redirects=False).status_code == 303
+        assert client.get("/api/status", headers={"X-Keepraw-Admin": "web-" + token}).status_code == 401
         assert client.get("/loon/a/b").status_code == 200
         assert client.get("/s/a/b/c").status_code == 200

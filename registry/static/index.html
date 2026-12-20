@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <meta name="referrer" content="no-referrer" />
+  <meta name="referrer" content="same-origin" />
   <title>Keepraw Rules</title>
   <script>document.documentElement.dataset.theme = localStorage.getItem("theme") || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");</script>
   <link rel="stylesheet" href="/static/keepraw/design-system/theme.css" />
@@ -13,7 +13,10 @@
 <body class="kr-ui">
   <header><div class="masthead">
     <div class="brand"><img class="light-logo" src="/static/keepraw/logo/svg/keepraw-lockup-light.svg" alt="Keepraw" height="24"><img class="dark-logo" src="/static/keepraw/logo/svg/keepraw-lockup-dark.svg" alt="Keepraw" height="24"><h1 class="kr-page-title">Keepraw Rules</h1></div>
-    <button class="kr-button" id="theme-toggle">切换深色主题</button>
+    <div class="kr-actions account">
+      <button class="kr-button" id="theme-toggle">切换深色主题</button>
+      <form method="post" action="/manager/logout"><button type="submit" class="kr-button">退出登录</button></form>
+    </div>
   </div></header>
   <div class="workspace">
     <nav class="kr-nav" data-layout="rail" aria-label="管理">
@@ -142,13 +145,19 @@
 
     <section class="panel" data-page="providers" hidden>
       <div class="heading"><h2 class="kr-section-heading" id="nodes-heading">节点管理</h2><button class="kr-button" id="nodes-reload">重新加载</button></div>
-      <div class="form-row filterrow">
+      <form class="form-row filterrow" id="node-filter">
         <label class="kr-field" id="filter-search-label"><span class="kr-label">搜索</span> <input class="kr-input" id="node-q" placeholder="名称或服务器" /></label>
         <label class="kr-field" id="filter-source-label"><span class="kr-label">机场</span> <select class="kr-select" id="node-source"><option value="">全部</option></select></label>
         <label class="kr-field" id="filter-status-label"><span class="kr-label">标记</span> <select class="kr-select" id="node-status"><option value="">全部</option><option value="auto">自动</option><option value="keep">保留</option><option value="exclude">已排除</option><option value="review">待复核</option></select></label>
-        <button class="kr-button" id="filter-apply">筛选</button>
+        <button class="kr-button" id="filter-apply" type="submit">筛选</button>
+      </form>
+      <div class="toolbar kr-actions">
+        <label class="node-choice kr-label"><input type="checkbox" id="select-node-page" disabled>全选本页</label>
+        <span id="nodes-info" class="kr-caption" role="status"></span>
+        <button class="kr-button" id="clear-nodes" data-variant="tertiary" disabled>清空选择</button>
+        <button class="kr-button" id="batch-keep" disabled>批量恢复</button>
+        <button class="kr-button" id="batch-exclude" data-variant="danger" disabled>批量排除</button>
       </div>
-      <div class="toolbar kr-actions"><span id="nodes-info"></span><button class="kr-button" id="batch-exclude">批量排除</button><button class="kr-button" id="batch-keep">批量恢复</button></div>
       <div id="nodes"><span class="kr-loading" role="status">正在加载</span></div>
       <nav class="kr-pagination" aria-label="节点分页"><span id="page-info"></span><div class="kr-actions"><button data-size="compact" class="kr-button" id="page-prev">上一页</button><button data-size="compact" class="kr-button" id="page-next">下一页</button></div></nav>
     </section>

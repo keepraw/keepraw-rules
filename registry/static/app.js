@@ -41,14 +41,17 @@ const messages = {
   "Rule deleted, publishing failed": "规则已删除，发布失败",
   "Invalid status": "状态无效",
   "Invalid source/node identifier": "机场或节点标识无效",
-  "Batch changes saved, publishing failed": "批量更改已保存，发布失败"
+  "Node selection is stale": "有节点已失效，本次未更改。请重新选择节点。",
+  "Batch changes saved, publishing failed": "批量标记已保存，但订阅发布失败。请从快照重新生成节点。"
 };
 let currentPage = 1;
 let pageCount = 0;
 let allSources = [];
 let busy = false;
 let nodesLoading = false;
-const selected = new Map();
+const selected = new Set();
+let totalNodes = 0;
+let nodeFilters = {};
 
 function txt(tag, text, cls = "") {
   const node = document.createElement(tag);
@@ -72,20 +75,30 @@ function toast(message, error=false) {
 }
 async function request(path, options={}) {
   const response = await fetch(path, {credentials:"same-origin", cache:"no-store", ...options});
+  if (response.status === 401) {
+    location.reload();
+    throw new Error("登录已过期，请重新登录。");
+  }
   let body;
   try { body = await response.json(); } catch { body = null; }
   if (!response.ok) {
     const detail = typeof body?.detail === "string" ? body.detail : (body?.detail?.message || `HTTP ${response.status}`);
-    throw new Error(messages[detail] || detail);
+    throw Object.assign(new Error(messages[detail] || detail), {detail});
   }
   return body;
 }
 function json(method, path, payload) { return request(path, {method, headers:{"Content-Type":"application/json"}, body:JSON.stringify(payload)}); }
 async function task(fn) {
   if (busy) return;
-  busy = true; document.querySelectorAll("[data-page=providers] button, [data-page=exclusions] button").forEach(b => b.disabled = true);
+  busy = true;
+  document.querySelectorAll("[data-page=providers] button, [data-page=exclusions] button").forEach(b => b.disabled = true);
+  updateSelection();
   try { await fn(); } catch(e) { toast(`${T.failed}: ${e.message}`, true); }
-  finally { busy=false; document.querySelectorAll("[data-page=providers] button, [data-page=exclusions] button").forEach(b => b.disabled=false); $("page-prev").disabled = currentPage <= 1; $("page-next").disabled = currentPage >= pageCount; }
+  finally {
+    busy = false;
+    document.querySelectorAll("[data-page=providers] button, [data-page=exclusions] button").forEach(b => b.disabled = false);
+    updateSelection();
+  }
 }
 const systemTheme = matchMedia("(prefers-color-scheme: dark)");
 function applyTheme(theme) {
@@ -150,27 +163,72 @@ async function reloadSources() {
     if([...sel.options].some(o=>o.value===old))sel.value=old;
   }
 }
-async function reloadNodes() {
-  if(nodesLoading) return;
+function pageChecks() {
+  return [...$("nodes").querySelectorAll('input[type="checkbox"]')];
+}
+function updateSelection() {
+  const locked = busy || nodesLoading;
+  const checks = pageChecks();
+  let count = 0;
+  for (const check of checks) {
+    check.checked = selected.has(check.value);
+    check.disabled = locked;
+    if (check.checked) count++;
+  }
+  const all = $("select-node-page");
+  all.checked = count > 0 && count === checks.length;
+  all.indeterminate = count > 0 && count < checks.length;
+  all.disabled = locked || !checks.length;
+  $("nodes-info").textContent = `共 ${totalNodes} 个节点 · 已选 ${selected.size} 个`;
+  for (const id of ["batch-exclude", "batch-keep", "clear-nodes"]) {
+    $(id).disabled = locked || !selected.size;
+  }
+  $("filter-apply").disabled = $("nodes-reload").disabled = locked;
+  $("page-prev").disabled = locked || currentPage <= 1;
+  $("page-next").disabled = locked || currentPage >= pageCount;
+}
+function selectNodes(checks, checked) {
+  const additions = checks.filter(c => !selected.has(c.value)).length;
+  if (checked && selected.size + additions > 1000) {
+    toast("每次最多选择 1000 个节点，请先处理已选节点。", true);
+  } else {
+    for (const c of checks) {
+      if (checked) selected.add(c.value);
+      else selected.delete(c.value);
+    }
+  }
+  updateSelection();
+}
+async function reloadNodes(page = currentPage, filters = nodeFilters) {
   nodesLoading = true;
-  $("page-prev").disabled = true;
   $("page-next").disabled = true;
+  updateSelection();
   try {
-  const query=new URLSearchParams({page:String(currentPage),page_size:"40",q:$("node-q").value,
-    source_id:$("node-source").value,status_filter:$("node-status").value});
-  const res=await request("/api/nodes?"+query.toString());
-  pageCount=Math.ceil(res.total/40);
+  const query = new URLSearchParams({page:String(page),page_size:"40",...filters});
+  const res = await request("/api/nodes?" + query);
+  pageCount = Math.ceil(res.total / res.page_size);
+  if (page > Math.max(1, pageCount)) {
+    return await reloadNodes(Math.max(1, pageCount), filters);
+  }
+  if (filters !== nodeFilters) selected.clear();
+  nodeFilters = filters;
+  currentPage = page;
+  totalNodes = res.total;
   $("nodes").replaceChildren();
   const fragment = document.createDocumentFragment();
-  $("nodes-info").textContent=`${res.total} ${T.count}`;
   $("page-info").textContent=`${currentPage} / ${Math.max(1,pageCount)}`;
   if(!res.nodes.length) $("nodes").append(txt("p",T.empty,"kr-empty"));
   for(const n of res.nodes){
     const id=n.source_id+":"+n.fingerprint;
     const item=txt("div","","item"), data=document.createElement("div"),title=txt("div","","nodehead");
-    const ck=document.createElement("input"); ck.type="checkbox"; ck.setAttribute("aria-label",`选择 ${n.manual_alias||n.first_name}`);ck.checked=selected.has(id);
-    ck.addEventListener("change",()=>{if(ck.checked)selected.set(id,{source_id:n.source_id,fingerprint:n.fingerprint});else selected.delete(id);});
-    title.append(ck,txt("h3",n.manual_alias||n.first_name,"kr-card-title"));
+    const label = txt("label", "", "node-choice kr-card-title");
+    const ck = document.createElement("input");
+    ck.type = "checkbox";
+    ck.value = id;
+    ck.setAttribute("aria-label", `选择 ${n.manual_alias || n.first_name}`);
+    ck.addEventListener("change", () => selectNodes([ck], ck.checked));
+    label.append(ck, n.manual_alias || n.first_name);
+    title.append(label);
     const effective = n.effective_reason ? (n.effective_reason==="needs_review"?"review":"exclude") : n.status;
     const badge = txt("span", T["status_"+effective], "kr-badge");
     badge.dataset.tone = {auto:"info", keep:"success", exclude:"error", review:"pending"}[effective];
@@ -203,8 +261,7 @@ async function reloadNodes() {
   $("nodes").append(fragment);
   } finally {
     nodesLoading = false;
-    $("page-prev").disabled = currentPage <= 1;
-    $("page-next").disabled = currentPage >= pageCount;
+    updateSelection();
   }
 }
 async function changeNode(n,patch){
@@ -242,12 +299,37 @@ $("source-add").addEventListener("submit",e=>{e.preventDefault();task(async()=>{
   await reloadAll();
 });});
 $("sync-all").addEventListener("click",()=>task(async()=>{const r=await request("/api/sync",{method:"POST"});await reloadAll();toast(`已更新：${r.updated.length}; 失败：${r.failed.length}`, r.failed.length > 0);}));
-$("nodes-reload").addEventListener("click",()=>reloadNodes().catch(e=>toast(e.message,true)));
-$("filter-apply").addEventListener("click",()=>{currentPage=1;selected.clear();reloadNodes().catch(e=>toast(e.message,true));});
-$("page-prev").addEventListener("click",()=>{if(currentPage>1){currentPage--;reloadNodes();}});
-$("page-next").addEventListener("click",()=>{if(currentPage<pageCount){currentPage++;reloadNodes();}});
-async function batch(status){if(!selected.size){toast("请先选择节点",true);return;}
-  await task(async()=>{await json("POST","/api/nodes/batch",{nodes:[...selected.values()],status});selected.clear();await Promise.all([reloadNodes(),reloadFeeds(),reloadStatus()]);toast(T.saved);});
+$("nodes-reload").addEventListener("click", () => task(() => reloadNodes()));
+$("node-filter").addEventListener("submit", e => {
+  e.preventDefault();
+  task(() => reloadNodes(1, {
+    q: $("node-q").value, source_id: $("node-source").value, status_filter: $("node-status").value
+  }));
+});
+$("page-prev").addEventListener("click", () => task(() => reloadNodes(currentPage - 1)));
+$("page-next").addEventListener("click", () => task(() => reloadNodes(currentPage + 1)));
+$("select-node-page").addEventListener("change", e => selectNodes(pageChecks(), e.target.checked));
+$("clear-nodes").addEventListener("click", () => { selected.clear(); updateSelection(); });
+async function batch(status) {
+  if (!selected.size || nodesLoading) return;
+  await task(async () => {
+    const nodes = [...selected].map(id => {
+      const [source_id, fingerprint] = id.split(":");
+      return {source_id, fingerprint};
+    });
+    let result, warning;
+    try {
+      result = await json("POST", "/api/nodes/batch", {nodes, status});
+    } catch (error) {
+      if (!["Batch changes saved, publishing failed", "Node selection is stale"].includes(error.detail)) throw error;
+      warning = error.message;
+    }
+    selected.clear();
+    const changes = await Promise.allSettled([reloadNodes(), reloadFeeds(), reloadStatus()]);
+    const message = warning || `已${status === "exclude" ? "排除" : "恢复自动标记"} ${result.updated} 个节点`;
+    const failed = changes.some(change => change.status === "rejected");
+    toast(message + (failed ? "。列表刷新失败，请重新加载。" : ""), !!warning || failed);
+  });
 }
 $("batch-exclude").addEventListener("click",()=>batch("exclude"));
 $("batch-keep").addEventListener("click",()=>batch("auto"));
