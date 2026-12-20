@@ -14,30 +14,21 @@ Keepraw Rules 是自托管的分流规则和节点订阅管理服务。你在网
 
 Sub-Store 负责获取和转换机场节点。Registry 使用 FastAPI 和 SQLite 管理节点身份、地区、排除记录和发布版本。服务支持多机场、定时刷新、批量排除和恢复。机场改名或更新节点时，个人分流规则独立保留。
 
-## 本地运行
+## 安装
 
-在可信的本机环境中用 Python 3.12 运行。复制 `.env.example` 为 `.env`，替换全部占位符。使用独立的 Fernet 密钥和随机令牌，切勿复制生产数据。完整安装步骤见 [DEPLOY.md](DEPLOY.md)。
-
-```bash
-docker compose config --quiet
-docker compose up -d --build
-curl -fsS http://127.0.0.1:8110/api/status
-```
-
-本机 Registry 只监听回环端口。管理后台依赖宿主机 Caddy 认证，日常使用请通过配置的 HTTPS 域名访问。
-
-## 测试
+在准备好的 Debian 或 Ubuntu 服务器上执行下面的命令。命令会把当前版本下载到 `/opt/keepraw-rules`，随后启动安装向导。安装脚本会检查或安装 Docker，并配置宿主机 Caddy。请先将域名解析到服务器，再使用 root 权限执行。
 
 ```bash
-python -m pip install -r registry/requirements.txt pytest pyyaml
-python -m pytest -q registry/tests
-bash -n setup.sh
-bash -n backup.sh
-python -m compileall -q registry
-node --check registry/static/app.js
-node --check registry/static/routing.js
-docker compose config --quiet
+curl -fsSL https://github.com/keepraw/keepraw-rules/archive/refs/heads/main.tar.gz \
+  | sudo tar -xz -C /opt \
+  && sudo mv /opt/keepraw-rules-main /opt/keepraw-rules \
+  && cd /opt/keepraw-rules \
+  && sudo bash setup.sh
 ```
+
+安装过程中按提示输入域名、管理员用户名和管理员密码。脚本会生成 `.env`，并在 `/etc/caddy/sites/keepraw-rules.caddy` 写入站点配置。管理页面地址是 `https://你的域名/manager/`。完整部署、升级、备份和恢复说明见 [DEPLOY.md](DEPLOY.md)。
+
+再次安装前请先备份现有数据，不要覆盖正在使用的 `/opt/keepraw-rules`。
 
 ## 配置
 
@@ -95,7 +86,7 @@ ZeroOmega 会保留 GFWList 中的网址路径、关键字和正则条件。Loon
 - Loon 默认直连中国大陆 IP，其余未匹配请求使用海外服务。可为 Loon 设置最多四个 DNS 服务器 IP。电脑端未匹配的请求默认由 ZeroOmega 或独立分流路由直连。
 - 启用并发布 GFWList 后，每天北京时间 05:00 自动刷新已发布方案，失败保留原结果。手动更新后请预览并发布。定时更新不会发布未确认的个人草稿。
 - 最近 20 个版本可恢复到草稿，使用当前节点和规则库。重新发布后客户端才能读取新版本。节点清洗仍自动更新节点订阅。
-- 可按客户端「重置链接」，该客户端原有的全部私密链接立即失效。重置 Loon 后重新导入完整配置。旧版 Loon 节点订阅使用独立令牌。
+- 可按客户端「重置链接」，该客户端原有的全部私密链接立即失效。重置 Loon 后重新导入完整配置。
 
 ### 机场与节点
 
@@ -143,40 +134,12 @@ ZeroOmega 会保留 GFWList 中的网址路径、关键字和正则条件。Loon
 | 日本服务 | `JP - ` 前缀的节点 |
 | 海外服务 | 全部已接受节点，包括上述三个地区及标为 `OTHER - ` 的其他节点 |
 
-<details>
-<summary>兼容旧版 Loon 配置，仅手动接入节点订阅</summary>
-
-如果要保留自己编写的 Loon 配置，只让服务更新节点，可参考[旧版四组示例](loon-four-groups.example.conf)。此方式不含 Keepraw Rules 发布的个人规则、GFWList 和 DNS 设置。已经导入完整配置的用户可跳过本节。
-
-在「客户端订阅」→「旧版 Loon 节点订阅」中点击「复制订阅」。将以下内容合并到现有配置的同名区块，每个区块只保留一份。把示例中的地址换成刚复制的节点地址。
-
-```ini
-[Remote Proxy]
-VPS = https://rules.example.com/loon/all/ALL_TOKEN,enabled=true,parser-enabled=false
-
-[Remote Filter]
-VPS-HK = NameRegex,VPS,FilterKey = "^HK - "
-VPS-US = NameRegex,VPS,FilterKey = "^US - "
-VPS-JP = NameRegex,VPS,FilterKey = "^JP - "
-
-[Proxy Group]
-香港服务 = select,VPS-HK
-美国服务 = select,VPS-US
-日本服务 = select,VPS-JP
-海外服务 = select,VPS
-```
-
-保存后在 Loon 更新 VPS 订阅。三个地区筛选器共用这份订阅。若需要让未匹配的请求由海外服务处理，可继续在规则末尾使用 `FINAL,海外服务`。
-
-</details>
-
 ### 常见问题
 
 - **节点没有进入地区组**。检查节点名称或手动指定地区，等服务重新发布后在 Loon 更新订阅。海外服务默认包括全部地区。
 - **排除后仍看到相同节点**。检查是否只修改了显示名称，以及其他机场是否提供相同节点。需要跨机场排除时使用「全局排除」。
 - **节点显示待确认**。机场可能更换了服务器或连接凭据。复核前，服务会暂停发布该节点。
-- **链接返回 HTTP 404 或 503**。404 时检查是否复制完整链接、是否已重置该客户端令牌。节点链接返回 503 时，检查是否有成功发布且支持转换的节点。如从旧版升级，可在「客户端订阅」点击「从快照重新生成节点」。
-- **管理页仍显示四条独立地区订阅**。按 [DEPLOY.md](DEPLOY.md) 升级后强制刷新浏览器页面。
+- **链接返回 HTTP 404 或 503**。404 时检查是否复制完整链接、是否已重置该客户端令牌。节点链接返回 503 时，检查是否有成功发布且支持转换的节点。
 
 ### 备份与安全
 
