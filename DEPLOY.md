@@ -26,11 +26,16 @@
 curl -fsSLo /root/keepraw-ops-bootstrap.sh https://raw.githubusercontent.com/keepraw/ops/main/host/bootstrap.sh
 less /root/keepraw-ops-bootstrap.sh
 bash /root/keepraw-ops-bootstrap.sh
+umask 022
 git clone https://github.com/keepraw/keepraw-rules.git /opt/keepraw-rules
 cd /opt/keepraw-rules
 bash setup.sh
 curl -qs --noproxy '*' -o /dev/null -w '%{http_code}' http://127.0.0.1:8110/api/status
 ```
+
+也可以在准备好宿主机 Caddy 后，直接使用 [README 的安装命令](README.md#安装) 代替克隆和运行脚本。两种方式选一种。源码包不含 Git 历史，升级时不能直接执行下文的 `git pull`。
+
+若用 root 直接解压 GitHub 源码包，目录和文件可能保留 `0775` 和 `0664` 权限。首次安装时，`setup.sh` 核对源码属主、类型和权限后，移除安装目录、脚本、Compose 文件和 `registry/` 的组写权限。如果旧脚本在「请核对管理员路径及权限：.」处停止，确认是可信的新解压目录后，更新 `setup.sh` 并在原目录执行 `bash setup.sh`。已有配置或数据时不会自动修正，请勿递归修改数据目录。
 
 首次运行时按提示输入域名（不带协议或路径）、管理员用户名和至少 10 位的密码。脚本生成权限为 600 的 `.env`。保留 `DOMAIN` 和 `PUBLIC_BASE_URL` 的对应关系，后者是带 https 前缀的完整地址。更换域名前先核对原站点归属并将其移出导入目录，保留原参数供失败时重新生成，调整两个字段并重新执行 `bash setup.sh` 并在客户端更换链接。
 

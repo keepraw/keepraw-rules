@@ -105,14 +105,18 @@ def test_setup_checks_registry_and_validates_host_config_before_reloading():
 def test_first_install_and_site_migration_in_temporary_directory(tmp_path):
     sites = tmp_path / "sites"
     sites.mkdir()
-    script = tmp_path / "setup.sh"
+    project = tmp_path / "keepraw-rules"
+    project.mkdir()
+    script = project / "setup.sh"
     setup = (ROOT / "setup.sh").read_text().replace("/etc/caddy/", f"{tmp_path}/")
-    setup = setup.replace("/opt/keepraw-rules", str(tmp_path))
+    setup = setup.replace("/opt/keepraw-rules", str(project))
+    owner = project.stat()
+    setup = setup.replace("-uid 0 -gid 0", f"-uid {owner.st_uid} -gid {owner.st_gid}")
     (tmp_path / "Caddyfile").write_text("import sites/*.caddy\n")
     # Exercise real environment generation and file moves without touching
     # the host's users, services, network or Caddy configuration.
     script.write_text("""
-id() { echo 0; }
+id() { if [[ $1 == -u ]]; then echo 0; else command id "$@"; fi; }
 docker() {
   case "$*" in
     "compose ps -aq "*) echo "$4" ;;
@@ -151,11 +155,45 @@ mode=$1
 
     site = sites / "keepraw-rules.caddy"
     old = sites / "loon-vps-cleaner.caddy"
-    env = tmp_path / ".env"
+    env = project / ".env"
     assert install("ok", "https://wrong.example\n") != 0
     assert not env.exists()
-    assert install("ok", "rules.example.org\n\nexample-password\nexample-password\n") == 0
+
+    # Simulate extracting the GitHub tarball as root with preserved modes.
+    registry = project / "registry"
+    registry.mkdir()
+    files = [script, project / "backup.sh", project / "compose.yaml", registry / "app.py"]
+    for directory in (project, registry):
+        directory.chmod(0o775)
+    for file in files:
+        file.touch()
+        file.chmod(0o664)
+    answers = "rules.example.org\n\nexample-password\nexample-password\n"
+    for name in (".git", "data", "backups"):
+        marker = project / name
+        marker.mkdir()
+        marker.chmod(0o755)
+        assert install("ok", answers) != 0
+        assert project.stat().st_mode & 0o777 == 0o775
+        marker.rmdir()
+
+    link = registry / "link"
+    link.symlink_to(tmp_path / "Caddyfile")
+    assert install("ok", answers) != 0 and project.stat().st_mode & 0o777 == 0o775
+    link.unlink()
+    link.hardlink_to(script)
+    assert install("ok", answers) != 0 and script.stat().st_mode & 0o777 == 0o664
+    link.unlink()
+    script.chmod(0o666)
+    assert install("ok", answers) != 0 and script.stat().st_mode & 0o777 == 0o666
+    script.chmod(0o664)
+    assert install("ok", answers) == 0
+    assert all(d.stat().st_mode & 0o777 == 0o755 for d in (project, registry))
+    assert all(f.stat().st_mode & 0o777 == 0o644 for f in files)
     original = env.read_text()
+    project.chmod(0o775)
+    assert install("ok") != 0 and project.stat().st_mode & 0o777 == 0o775
+    project.chmod(0o755)
     assert install("legacy") != 0
     assert env.read_text() == original
     assert "PUBLIC_BASE_URL=https://rules.example.org" in original

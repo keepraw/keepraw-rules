@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 umask 077
 
-INSTALL_DIR="$(pwd)"
+INSTALL_DIR="$(pwd -P)"
 ENV_FILE="$INSTALL_DIR/.env"
 SITE_FILE="/etc/caddy/sites/keepraw-rules.caddy"
 OLD_SITE="/etc/caddy/sites/loon-vps-cleaner.caddy"
@@ -48,6 +48,20 @@ read_site_env() {
   [[ -n "$domain" && -n "$admin_name" && -n "$admin_hash" ]] ||
     die '必须在 .env 中设置 DOMAIN、ADMIN_USER 和 ADMIN_HASH。请补全缺失的值，然后重新运行 setup.sh。'
 }
+
+# root 解压 GitHub 源码包时可能保留目录 0775、文件 0664。
+# 只在首次安装时收紧 root:root 源码的组写权限，先检查整个包，再修改。
+if [[ ! -e .git && ! -e .env && ! -e data && ! -e backups &&
+      ! -e $SITE_FILE && ! -L $SITE_FILE && ! -e $OLD_SITE && ! -L $OLD_SITE &&
+      -f setup.sh && -f backup.sh && -f compose.yaml && -d registry &&
+      -n $(find . -xdev -perm -020 -print -quit) ]]; then
+  unsafe=$(find . -xdev ! \( -uid 0 -gid 0 \( \
+    -type d \( -perm 0775 -o -perm 0755 \) -o \
+    -type f -links 1 \( -perm 0664 -o -perm 0644 \) \) \) -print -quit)
+  [[ -z $unsafe ]] || die '源码包属主、类型或权限异常，请在新目录重新解压。'
+  chmod g-w . setup.sh backup.sh compose.yaml
+  find . -xdev \( -path ./registry -o -path './registry/*' \) -perm -020 -exec chmod g-w {} +
+fi
 
 for path in . setup.sh backup.sh compose.yaml registry data backups; do
   if [[ -e $path || -L $path ]]; then
