@@ -79,9 +79,10 @@ def test_old_deployment_files_and_example_variables_are_removed():
 
 def test_setup_keeps_existing_docker_and_requires_host_caddy():
     setup = (ROOT / "setup.sh").read_text(encoding="utf-8")
-    assert 'case "$DISTRO_ID" in\n    debian|ubuntu)' in setup
-    assert "if ! command -v docker" in setup
-    assert "不会替换已有的 Docker 安装" in setup
+    assert "docker compose version" in setup
+    assert "docker info" in setup
+    for prohibited in ("apt-get", "download.docker.com", "systemctl start docker", "systemctl enable"):
+        assert prohibited not in setup
     assert "caddy.service" in setup
     assert "is-active" in setup
     assert "host/bootstrap.sh" in setup
@@ -121,6 +122,7 @@ def test_first_install_and_site_migration_in_temporary_directory(tmp_path):
     script.write_text("""
 id() { if [[ $1 == -u ]]; then echo 0; else command id "$@"; fi; }
 docker() {
+  if [[ $mode == unavailable && $1 == info ]]; then return 1; fi
   case "$*" in
     "compose ps -aq "*) echo "$4" ;;
     "inspect "*sub-store) echo 10811:10811 ;;
@@ -159,6 +161,8 @@ mode=$1
     site = sites / "keepraw-rules.caddy"
     old = sites / "loon-vps-cleaner.caddy"
     env = project / ".env"
+    assert install("unavailable", "rules.example.org\n\nexample-password\nexample-password\n") != 0
+    assert not env.exists()
     assert install("ok", "https://wrong.example\n") != 0
     assert not env.exists()
 
@@ -194,6 +198,11 @@ mode=$1
     assert all(d.stat().st_mode & 0o777 == 0o755 for d in (project, registry))
     assert all(f.stat().st_mode & 0o777 == 0o644 for f in files)
     original = env.read_text()
+    token = next(line for line in original.splitlines() if line.startswith("ADMIN_PROXY_TOKEN="))
+    for invalid in (original.replace(token, ""), original + token + "\n"):
+        env.write_text(invalid)
+        assert install("ok") != 0 and env.read_text() == invalid
+    env.write_text(original)
     project.chmod(0o775)
     assert install("ok") != 0 and project.stat().st_mode & 0o777 == 0o775
     project.chmod(0o755)
@@ -209,16 +218,20 @@ mode=$1
     assert "header_up X-Keepraw-Admin " in current
     previous = re.sub(r"    reverse_proxy [^\n]+ \{.*?\n    }", "    reverse_proxy 127.0.0.1:8110", current, flags=re.S)
     site.write_text(previous)
-    assert install("ok") == 0 and site.read_text() == current
+    assert install("ok") != 0 and site.read_text() == previous
     legacy = previous.replace("/loon/* /s/*", "/loon/*")
     site.unlink()
     old.write_text(legacy + "# custom\n")
     assert install("ok") != 0 and not site.exists()
     assert old.read_text().endswith("# custom\n")
     old.write_text(legacy)
+    assert install("ok") != 0 and old.read_text() == legacy and not site.exists()
+    old.unlink()
     for mode in ("fail", "invalid", "interrupt"):
-        assert install(mode) != 0
-        assert old.read_text() == legacy and list(sites.iterdir()) == [old]
+        assert install(mode) != 0 and not list(sites.iterdir())
+        site.write_text(current)
+        assert install(mode) != 0 and site.read_text() == current
+        site.unlink()
     assert install("ok") == 0 and install("ok") == 0
     assert list(sites.iterdir()) == [site] and site.read_text() == current
     assert env.read_text() == original

@@ -16,7 +16,7 @@ Sub-Store 负责获取和转换节点。Registry 使用 FastAPI 和 SQLite 管�
 
 ## 安装
 
-首次安装请先将域名解析到服务器，并按 [DEPLOY.md](DEPLOY.md#首次部署) 准备宿主机 Caddy。在 Debian 或 Ubuntu 上用 root 执行以下命令。已有安装目录时命令会停止。
+首次安装请先将域名解析到服务器，并按 [DEPLOY.md](DEPLOY.md#首次部署) 准备 Docker Compose 和宿主机 Caddy。在 Debian 或 Ubuntu 上用 root 执行以下命令。已有安装目录时命令会停止。
 
 ```bash
 (
@@ -32,7 +32,7 @@ Sub-Store 负责获取和转换节点。Registry 使用 FastAPI 和 SQLite 管�
 
 安装过程中按提示输入域名、管理员用户名和管理员密码。脚本会生成 `.env`，并在 `/etc/caddy/sites/keepraw-rules.caddy` 写入站点配置。管理页面地址是 `https://你的域名/manager/`。登录页是网页表单，Bitwarden 可以直接识别用户名和密码字段。完整部署、升级、备份和恢复说明见 [DEPLOY.md](DEPLOY.md)。
 
-再次安装前请先备份现有数据，不要覆盖正在使用的 `/opt/keepraw-rules`。
+源码包不含 Git 历史。已有部署请先备份并按[升级说明](DEPLOY.md#升级)操作，不要覆盖正在使用的 `/opt/keepraw-rules`。
 
 ## 配置
 
