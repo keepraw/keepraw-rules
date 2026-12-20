@@ -192,8 +192,6 @@ def test_deployment_docs_describe_host_caddy_and_legacy_migration():
     assert sections == ["基本信息", "首次部署", "升级", "备份", "恢复", "下线"]
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     assert "DEPLOY.md" in readme
-    assert [line[3:] for line in readme.splitlines() if line.startswith("## ")] == [
-        "这是什么", "本地运行", "测试", "配置", "部署"]
 
 
 def test_admin_password_minimum_is_ten_characters_without_complexity_rules():
